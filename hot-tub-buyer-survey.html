@@ -13,8 +13,8 @@ a{text-decoration:none}.top{background:var(--navy);color:#fff;text-align:center;
 @media(max-width:900px){.hero-grid{grid-template-columns:1fr}.trust{grid-template-columns:1fr}h1{font-size:48px}.mini{grid-template-columns:1fr}}
 @media(max-width:620px){.nav{flex-direction:column}.two,.locations{grid-template-columns:1fr}.hero{padding:24px 12px}.hero-copy{padding:24px}h1{font-size:40px}.survey-body{padding:18px}}
 </style>
-<script src="landing-page-tracking.js?v=20261128-email-intake"></script>
-<script src="website-leads.js?v=20261128-email-intake"></script></head>
+<script src="landing-page-tracking.js?v=20260929-survey-2"></script>
+</head>
 <body>
 <div class="top">Two Pittsburgh Showrooms • Monroeville & Wexford • 412-326-0361</div>
 <div class="nav">
@@ -144,7 +144,7 @@ f.addEventListener('submit',async e=>{
     '\nSpa size: '+(d.spaSize||'')+
     '\nPreferred showroom: '+(d.location||'');
   try{
-    const r=await window.HTFOWebsiteLeads.submit({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});
+    const r=await fetch('https://hot-tub-factory-outlet.onrender.com/lead',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});
     if(!r.ok)throw new Error('submit failed');
     const chosen=d.mostImportant;
     let thanks='Thank you — we’ve got your answers.';

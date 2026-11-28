@@ -5,6 +5,7 @@
   var GOOGLE_ADS_ID='AW-449611837';
   var GOOGLE_FORM_CONVERSION='AW-449611837/3OsCCOGliMgaEL2QstYB';
   var META_PIXEL_ID='1364747145817150';
+  var LEAD_ENDPOINT='https://hot-tub-factory-outlet.onrender.com/lead';
 
   function loadGoogle(){
     window.dataLayer=window.dataLayer||[];
@@ -66,5 +67,17 @@
     if(e.target&&e.target.closest&&e.target.closest('form'))trackFormStart();
   },{once:true});
 
-  document.addEventListener('htfo:lead-received',fireLead);
+  var originalFetch=window.fetch;
+  window.fetch=function(input,init){
+    var url=typeof input==='string'?input:(input&&input.url)||'';
+    var method=((init&&init.method)||'GET').toUpperCase();
+    return originalFetch.apply(this,arguments).then(function(response){
+      if(url.indexOf(LEAD_ENDPOINT)===0&&method==='POST'&&response.ok){
+        try{
+          response.clone().json().then(function(body){if(!body||body.ok!==false)fireLead();}).catch(function(){fireLead();});
+        }catch(e){fireLead();}
+      }
+      return response;
+    });
+  };
 })();
