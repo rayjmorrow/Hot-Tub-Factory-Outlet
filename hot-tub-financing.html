@@ -71,8 +71,8 @@ input,select{width:100%;padding:13px;border:1px solid #cdddeb;border-radius:11px
 @media(max-width:900px){.hero-grid,.choice-grid{grid-template-columns:1fr}.spas{grid-template-columns:1fr}.benefits{grid-template-columns:1fr 1fr}.spa-img{height:300px}h1{font-size:46px}}
 @media(max-width:620px){.nav{flex-direction:column}.two,.benefits,.locations{grid-template-columns:1fr}.hero{padding:24px 12px}.hero-copy{padding:24px}h1{font-size:40px}.payment{font-size:42px}}
 </style>
-<script src="landing-page-tracking.js?v=20260918-financing-1"></script>
-</head>
+<script src="landing-page-tracking.js?v=20261128-email-intake"></script>
+<script src="website-leads.js?v=20261128-email-intake"></script></head>
 <body>
 <div class="top">Two Pittsburgh Showrooms • Monroeville & Wexford • 412-326-0361</div>
 <div class="nav">
@@ -243,7 +243,7 @@ f.addEventListener('submit',async e=>{
     '\nDesired max payment: '+(d.desiredMonthlyPayment ? '$'+d.desiredMonthlyPayment+'/month' : 'Not specified');
 
   try{
-    const r=await fetch('https://hot-tub-factory-outlet.onrender.com/lead',{
+    const r=await window.HTFOWebsiteLeads.submit({
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify(d)
