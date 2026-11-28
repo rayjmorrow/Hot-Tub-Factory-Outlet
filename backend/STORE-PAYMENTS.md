@@ -39,9 +39,7 @@ Changing the hostname alone is insufficient. Before publishing a replacement:
    webhooks and service callbacks to match.
 4. Verify the published cart opens the Authorize.Net card-entry form.
 
-The storefront API connection was removed at the owner’s request.
-`store-config.js` intentionally has an empty `apiBase`. Online checkout,
-cover-form checkout, and account management remain unavailable until a verified
-replacement is connected. Browsing and the cart remain available. Existing
-AutoShip subscriptions are not canceled by this frontend change.
-No replacement host is provisioned or implied by this cleanup.
+The storefront uses the existing private payment service. Website and API source
+remain in this GitHub repository. Private gateway credentials live in the service
+settings, not in the browser or GitHub source. The landing-page CRM integrations
+are separate and remain connected.

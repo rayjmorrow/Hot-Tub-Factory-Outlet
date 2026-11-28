@@ -1,6 +1,5 @@
-// Online payments stay unavailable until a verified private payment connection is configured.
 window.HTFO_STORE_CONFIG={
-  apiBase:"",
+  apiBase:"https://hot-tub-factory-outlet.onrender.com",
   authorizeMode:"production",
   shippingEnabled:true,
   pickupEnabled:true
