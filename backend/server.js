@@ -589,7 +589,7 @@ app.post('/tax',async(req,res)=>{try{const t=await taxForOrder(req.body);res.jso
 async function checkoutSession(body,pos=null,posEnrollmentToken=null){
     const t=pos?.quote||await taxForOrder(body),merchandise=money(t.items.reduce((s,x)=>s+x.quantity*x.unit_price,0)),total=money(merchandise+t.shipping+t.tax);if(total<=0)throw new Error('Order total must be greater than zero');
     const invoice='HTFO-'+randomUUID().replace(/-/g,'').slice(0,15),hasAutoship=t.items.some(x=>x.autoship),purchaseDiscount=t.attribution?10:0,autoshipDiscount=hasAutoship?(t.attribution?10:5):0,attributionText=t.attribution?` | Employee: ${t.attribution.employeeName} (${t.attribution.code})`:'';
-    let customerProfileId='',activationToken='',returnUrl=process.env.STORE_RETURN_URL||'https://hottubfactoryoutlet.com/account.html';
+    let customerProfileId='',activationToken='',returnUrl='https://hottubfactoryoutlet.com/account.html';
     if(hasAutoship&&body.fulfillment!=='ship')throw new Error('AutoShip requires shipping. Choose Ship or remove AutoShip from the cart.');
     if(hasAutoship){
       customerProfileId=await ensureCustomerProfile(anet,auth,t.customer.email);
@@ -603,13 +603,13 @@ async function checkoutSession(body,pos=null,posEnrollmentToken=null){
     if(t.attribution)userField.push({name:'Employee Code',value:t.attribution.code},{name:'Employee Name',value:t.attribution.employeeName},{name:'Employee ID',value:t.attribution.employeeId});
     const d=t.destination;
     const transactionRequest={transactionType:'authCaptureTransaction',amount:total,...(hasAutoship?{profile:{customerProfileId}}:{}),order:{invoiceNumber:invoice,description:(hasAutoship?'HTFO order with AutoShip enrollment':'HTFO online order')+attributionText},lineItems:{lineItem:t.items.map(x=>({itemId:x.id,name:x.name,description:(x.autoship?`${x.description} | AutoShip ${Math.round(x.autoshipLockedDiscount*100)}% of current price until canceled | every ${x.frequencyMonths} months`:x.description)+(x.cover_form_id?` | Cover Form ${x.cover_form_id}`:''),quantity:x.quantity,unitPrice:x.unit_price,taxable:true}))},tax:{amount:t.tax,name:'Sales Tax'},shipping:{amount:t.shipping,name:'Shipping'},customer:{email:t.customer.email},billTo:{firstName:t.customer.first,lastName:t.customer.last,address:t.customer.street,city:t.customer.city,state:t.customer.state,zip:t.customer.zip,country:'US'},shipTo:{firstName:t.customer.first,lastName:t.customer.last,address:d.street,city:d.city,state:d.state,zip:d.zip,country:'US'},userFields:{userField}};
-    const request={getHostedPaymentPageRequest:{merchantAuthentication:auth(),transactionRequest,hostedPaymentSettings:{setting:[{settingName:'hostedPaymentReturnOptions',settingValue:JSON.stringify({showReceipt:true,url:returnUrl,urlText:hasAutoship?'Finish AutoShip & Open My Account':'Return to Hot Tub Factory Outlet',cancelUrl:process.env.STORE_CANCEL_URL||'https://hottubfactoryoutlet.com/cart.html',cancelUrlText:'Cancel'})},{settingName:'hostedPaymentCustomerOptions',settingValue:JSON.stringify({showEmail:true,requiredEmail:true,addPaymentProfile:hasAutoship})},{settingName:'hostedPaymentPaymentOptions',settingValue:JSON.stringify({cardCodeRequired:true,showCreditCard:true,showBankAccount:false})}]}}};
+    const request={getHostedPaymentPageRequest:{merchantAuthentication:auth(),transactionRequest,hostedPaymentSettings:{setting:[{settingName:'hostedPaymentReturnOptions',settingValue:JSON.stringify({showReceipt:true,url:returnUrl,urlText:hasAutoship?'Finish AutoShip':'Continue',cancelUrl:'https://hottubfactoryoutlet.com/cart.html',cancelUrlText:'Cancel'})},{settingName:'hostedPaymentCustomerOptions',settingValue:JSON.stringify({showEmail:true,requiredEmail:true,...(hasAutoship?{addPaymentProfile:true}:{})})},{settingName:'hostedPaymentPaymentOptions',settingValue:JSON.stringify({cardCodeRequired:true,showCreditCard:true,showBankAccount:false})}]}}};
     const j=await anet(request);if(!j.token)throw new Error('Authorize.Net did not return a payment token');
     return {token:j.token,formUrl:authForm,...(posEnrollmentToken?{activationToken}:{}),invoice,merchandise,shipping:t.shipping,tax:t.tax,total,autoship:hasAutoship,purchaseDiscount,autoshipDiscount,autoshipDiscountPersistsUntilCancel:Boolean(hasAutoship&&t.attribution),employeeAttribution:t.attribution,customerProfileId:hasAutoship?customerProfileId:null};
 }
 app.post('/checkout/session',async(req,res)=>{
   try{res.json(await checkoutSession(req.body))}
-  catch(error){res.status(400).json({error:error.message})}
+  catch(error){console.warn('Store checkout failed:',error.code||'local-validation',error.gatewayField||'unspecified');res.status(400).json({error:error.message})}
 });
 
 
