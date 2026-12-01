@@ -40,7 +40,13 @@ export async function storeGatewayRequest(body,{settings=readStorePaymentSetting
   const message=code==='E00007'
    ? 'The store’s payment connection could not be authenticated. Please call 412-326-0361. (E00007)'
    : 'The payment service could not complete this request.'+(code?' ('+code+')':'');
-  const error=Error(message);error.code=code;throw error;
+  const error=Error(message);error.code=code;
+  // Record only known field names, never gateway text that could contain customer information.
+  const detail=String(result?.messages?.message?.[0]?.text||'').toLowerCase();
+  const fields=['hostedPaymentReturnOptions','hostedPaymentCustomerOptions','hostedPaymentPaymentOptions','urlText','cancelUrl','customerProfileId','lineItem','itemId','description','userField','billTo','shipTo','amount','email','address','zip','country'];
+  error.gatewayField=fields.filter(field=>detail.includes(field.toLowerCase())).join(',')||'unspecified';
+  if(body.getHostedPaymentPageRequest)console.warn('Authorize.Net hosted form rejected:',code||'unknown',error.gatewayField);
+  throw error;
  }
  return result;
 }
