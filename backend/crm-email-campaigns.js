@@ -19,7 +19,7 @@ export function testAudienceAllowed(addresses) {
 export async function enqueueEmailCampaign({ id, actor, sender, subject, messages, mode, engagement }) {
   return transaction(async query => {
     const inserted = await query(`INSERT INTO crm_email_campaigns(id,subject,created_by,provider,sending_mode,engagement_mode)
-      VALUES($1,$2,$3,'gmail',$4,$5) ON CONFLICT(id) DO NOTHING RETURNING id`, [id, subject, actor, mode, engagement||null]);
+      VALUES($1,$2,$3,'gmail',$4,$5) ON CONFLICT(id) DO NOTHING RETURNING id`, [id, subject, actor, engagement?mode+'-tracked':mode, engagement||null]);
     if (!inserted.rowCount) return;
     const seen = new Set();
     for (const message of messages) {
@@ -48,7 +48,7 @@ export async function runEmailCampaigns() {
         SELECT m.id,c.engagement_mode,concat_ws(' ',l.first_name,l.last_name) AS name
         FROM crm_email_messages m JOIN crm_email_campaigns c ON c.id=m.campaign_id
         LEFT JOIN crm_website_leads l ON l.submission_id=m.submission_id
-        WHERE c.provider='gmail' AND c.sending_mode=$1 AND m.status='pending'
+        WHERE c.provider='gmail' AND c.sending_mode IN ($1,$1||'-tracked') AND m.status='pending'
         ORDER BY m.id LIMIT 1 FOR UPDATE OF m SKIP LOCKED
       ) UPDATE crm_email_messages m SET status='sending',last_event_at=NOW()
       FROM next_message n WHERE m.id=n.id RETURNING m.*,n.name,n.engagement_mode`, [mode]);
@@ -68,15 +68,17 @@ async function sendCampaignMessage(message, mode) {
         AND (m.unsubscribed_at IS NOT NULL OR m.complained_at IS NOT NULL))
       AND NOT EXISTS (SELECT 1 FROM crm_email_events e WHERE e.email=$2
         AND e.event_type IN ('unsubscribed','complained'))`, [submission_id, to_email]);
-  const ineligibleTest = message.engagement_mode === 'test' &&
-    (engagementMode() !== 'test' || !engagementTestAudienceAllowed([to_email]));
-  if (!eligible || ineligibleTest || (mode === 'test' && !testAudienceAllowed([to_email]))) {
+  const engagement = message.engagement_mode;
+  const trackingUnavailable = engagement && (engagement !== engagementMode() ||
+    (engagement === 'test' && !engagementTestAudienceAllowed([to_email])));
+  if (!eligible || trackingUnavailable || (mode === 'test' && !testAudienceAllowed([to_email]))) {
     await q("UPDATE crm_email_messages SET status='skipped',skipped_at=NOW(),last_event_at=NOW() WHERE id=$1", [id]);
     return;
   }
   let result;
   try {
     const { text, html } = await prepareTrackedCampaignMessage(message);
+    if (engagement && !html) throw Error('Tracked campaign message could not be prepared');
     result = await sendCrmEmailWithGmail({ from: from_email, to: to_email, recipient: name, subject, message: text, html });
   } catch (error) {
     const status = error.gmailOutcomeUnknown ? 'unknown' : 'failed';

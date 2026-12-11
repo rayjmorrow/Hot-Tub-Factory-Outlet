@@ -138,7 +138,7 @@ async function ingest(mailbox,msg){
 
   const replyIds = String(header(payload,'In-Reply-To') || header(payload,'References') || '').match(/<[^<>]+>/g) || [];
   const automatic = String(header(payload,'Auto-Submitted') || 'no').toLowerCase() !== 'no';
-  let matched = !automatic && replyIds.length ? (await q(`SELECT m.id,m.submission_id,c.sending_mode
+  let matched = !automatic && replyIds.length ? (await q(`SELECT m.id,m.submission_id,c.sending_mode,c.engagement_mode
     FROM crm_email_messages m JOIN crm_website_leads l USING(submission_id)
     LEFT JOIN crm_email_campaigns c ON c.id=m.campaign_id
     WHERE m.direction='outbound' AND m.gmail_message_id_header=ANY($1::text[])
@@ -150,7 +150,7 @@ async function ingest(mailbox,msg){
   // Gmail may replace the submitted Message-ID. Look up the actual sent message
   // by Gmail ID within this mailbox and thread, then require the same exact header match.
   if (!matched && !automatic && replyIds.length && msg.threadId) {
-    const {rows: candidates} = await q(`SELECT m.id,m.submission_id,m.provider_id,c.sending_mode
+    const {rows: candidates} = await q(`SELECT m.id,m.submission_id,m.provider_id,c.sending_mode,c.engagement_mode
       FROM crm_email_messages m JOIN crm_website_leads l USING(submission_id)
       JOIN crm_email_campaigns c ON c.id=m.campaign_id
       WHERE c.provider='gmail' AND m.direction='outbound' AND m.gmail_thread_id=$1
@@ -177,7 +177,7 @@ async function ingest(mailbox,msg){
       if (!exists) await query(`INSERT INTO crm_email_messages(submission_id,to_email,subject,body,provider_id,status,created_by,direction,from_email,received_at,created_at)
         VALUES($1,$2,$3,$4,$5,'received','gmail-sync','inbound',$6,$7,$7)`,
         [sales.submission_id,mailbox,subject,body,providerId,fromEmail,receivedAt]);
-      if (!exists && sales.sending_mode !== 'test') await query(`UPDATE crm_website_leads
+      if (!exists && sales.sending_mode !== 'test' && sales.engagement_mode !== 'test') await query(`UPDATE crm_website_leads
         SET last_activity_at=GREATEST(COALESCE(last_activity_at,$2::timestamptz),$2::timestamptz),
         pipeline_stage=CASE WHEN pipeline_stage IN ('New Lead','Attempted Contact') THEN 'Two Way Conversation' ELSE pipeline_stage END,updated_at=NOW()
         WHERE submission_id=$1`,[sales.submission_id,receivedAt]);
