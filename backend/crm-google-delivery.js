@@ -51,6 +51,12 @@ export function gmailDeliveryEvents(activity) {
       const recipient = email(destination.address);
       if (!recipient) continue;
       let evidence;
+      // Gmail-to-Gmail mail can complete its outbound handoff without an SMTP reply code.
+      if (event.success === true && eventType === 1 && action === 3 &&
+          message.is_policy_check_for_sender === true &&
+          destination.service === 'smtp-outbound-to-gmail' &&
+          destination.selector === 'gmail-delivery-server' &&
+          (replyCode === null || (replyCode >= 200 && replyCode < 300))) evidence = 'receiving_server';
       if (action === 10 && destination.service === 'smtp-outbound' &&
           replyCode >= 200 && replyCode < 300 &&
           (!destination.selector || destination.selector === 'gmail')) evidence = 'receiving_server';
@@ -128,29 +134,6 @@ export async function syncGoogleCampaignDelivery() {
             testEvents.add(JSON.stringify([p.event_info?.mail_event_type,m.action_type,destinations.map(d=>d.service),
               m.connection_info?.smtp_reply_code]));
           }
-        }
-        const diagnosticSubject=process.env.CRM_GOOGLE_DELIVERY_DIAGNOSTIC_SUBJECT;
-        if(diagnosticSubject) for(const audit of item.events||[]){
-          const p=parameters(audit.parameters);
-          const m=p.message_info||{};
-          if(m.subject!==diagnosticSubject)continue;
-          const messageId=normalizeMessageId(m.rfc2822_message_id);
-          const flat=String(m.flattened_destinations||'').split(',').map(s=>{
-            const [service,selector,address]=s.split(':');
-            return {service,selector,address};
-          });
-          const ds=Array.isArray(m.destination)?m.destination:m.destination?[m.destination]:[];
-          const sanitize=d=>[String(d.service||'').replace(/[^a-z0-9-]/gi,''),String(d.selector||'').replace(/[^a-z0-9-]/gi,''),
-            !!d.address,candidates.has(key(messageId,email(d.address))),d.rcpt_response];
-          console.log('Workspace external delivery diagnostic:',JSON.stringify({
-            event:p.event_info?.mail_event_type,action:m.action_type,success:p.event_info?.success,
-            messageKnown:rows.some(row=>normalizeMessageId(row.gmail_message_id_header)===messageId),
-            actorIsTarget:candidates.has(key(messageId,email(item.actor?.email))),
-            destinations:ds.map(sanitize),flat:flat.map(sanitize),
-            smtp:m.connection_info?.smtp_reply_code,
-            inbound:m.is_policy_check_for_sender===false,
-            description:String(m.description||'').replace(/[^ ]+@[^ ]+/g,'[address]').replace(/\b[\d.]{7,}\b/g,'[number]').slice(0,90)
-          }));
         }
         for (const event of gmailDeliveryEvents(item)) {
           const row = candidates.get(key(event.messageId,event.recipient));
