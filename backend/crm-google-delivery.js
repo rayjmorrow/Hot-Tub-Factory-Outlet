@@ -119,8 +119,18 @@ export async function syncGoogleCampaignDelivery() {
           const m=p.message_info||{};
           if(testIds.has(normalizeMessageId(m.rfc2822_message_id))){
             const destinations=Array.isArray(m.destination)?m.destination:m.destination?[m.destination]:[];
+            const paths=[];
+            const addresses=new Set(rows.map(r=>email(r.to_email)));
+            function visit(value,path){
+              if(typeof value==='string' && addresses.has(email(value)))paths.push(path);
+              else if(Array.isArray(value))for(const child of value)visit(child,path+'[]'+(child?.name?'('+child.name+')':''));
+              else if(value&&typeof value==='object')for(const [k,v] of Object.entries(value))visit(v,path+'.'+k);
+            }
+            visit(item.actor,'actor');
+            visit(event.parameters,'parameters');
+            visit(event.sensitiveParameters,'sensitiveParameters');
             testEvents.add(JSON.stringify([p.event_info?.mail_event_type,m.action_type,destinations.map(d=>d.service),
-              m.connection_info?.smtp_reply_code,destinations.some(d=>email(d.address)===email(item.actor?.email))]));
+              m.connection_info?.smtp_reply_code,Object.keys(m),paths]));
           }
         }
         for (const event of gmailDeliveryEvents(item)) {
