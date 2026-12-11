@@ -2,6 +2,7 @@ import express from 'express';
 import {createHash} from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { parse } from 'csv-parse/sync';
+import { gmailCanonicalMessageId } from './crm-gmail-sync.js';
 import { engagementMode } from './crm-gmail-engagement.js';
 import { campaignMode } from './crm-email-campaigns.js';
 import { q } from './service-db.js';
@@ -218,6 +219,24 @@ router.post('/crm/v1/email-campaigns/:id/delivery-import',...guard,async(req,res
          (prior.evidence===evidence&&eventAt<prior.eventAt))events.set(key,{messageId,recipient,evidence,eventAt});
     }
     const material=[...events.values()];
+    const addresses=[...new Set(material.map(event=>event.recipient))];
+    const candidates=addresses.length?(await q(`SELECT id,from_email,to_email,provider_id,gmail_message_id_header
+      FROM crm_email_messages WHERE campaign_id=$1 AND accepted_at IS NOT NULL AND lower(to_email)=ANY($2::text[])`,
+    [campaign.id,addresses])).rows:[];
+    let unresolved=0;
+    for(const message of candidates){
+      const recipient=message.to_email.toLowerCase();
+      const stored=String(message.gmail_message_id_header||'').replace(/^<|>$/g,'');
+      if(events.has(JSON.stringify([stored,recipient]))||!message.provider_id)continue;
+      try {
+        const canonical=await gmailCanonicalMessageId(message.from_email,message.provider_id);
+        const key=JSON.stringify([String(canonical||'').replace(/^<|>$/g,''),recipient]);
+        if(events.has(key))await q('UPDATE crm_email_messages SET gmail_message_id_header=$2 WHERE id=$1',[message.id,canonical]);
+      } catch(error) {
+        unresolved++;
+        console.error('Workspace delivery Message-ID lookup error:',error.code||error.name);
+      }
+    }
     const result=await q(`WITH evidence AS (
         SELECT * FROM jsonb_to_recordset($2::jsonb) AS e("messageId" text,recipient text,evidence text,"eventAt" timestamptz)
       ) UPDATE crm_email_messages m
@@ -226,7 +245,7 @@ router.post('/crm/v1/email-campaigns/:id/delivery-import',...guard,async(req,res
         FROM evidence e WHERE m.campaign_id=$1 AND m.accepted_at IS NOT NULL
           AND trim(BOTH '<>' FROM m.gmail_message_id_header)=e."messageId"
           AND lower(m.to_email)=e.recipient RETURNING m.id`,[campaign.id,JSON.stringify(material)]);
-    res.json({matched:result.rowCount,delivery_events:material.length,rows:rows.length});
+    res.json({matched:result.rowCount,delivery_events:material.length,unresolved,rows:rows.length});
   } catch(error) {
     console.error('CRM Google delivery import error:',error.code||error.name);
     res.status(500).json({error:'Delivery logs could not be imported.'});
