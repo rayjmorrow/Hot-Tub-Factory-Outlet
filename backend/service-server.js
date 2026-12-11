@@ -33,7 +33,7 @@ import {initServiceTenancy} from './service-tenancy.js';
 import {initServiceAudit} from './service-audit.js';
 import {initServicePaymentGuard} from './service-payment-guard.js';
 import crmRoutes,{syncTwilioMessages} from './crm-routes.js';
-import crmV1Routes from './crm-v1-routes.js';
+import crmV1Routes,{ensureCrmSchema} from './crm-v1-routes.js';
 import htfoInventoryPosRoutes from './htfo-inventory-pos-routes.js';
 import htfoCommissionPreviewRoutes from './htfo-commission-preview-routes.js';
 import htfoDepartmentReportRoutes from './htfo-department-report-routes.js';
@@ -184,6 +184,7 @@ try{
   await initServiceCustomerImport();
   await initCustomerPrivacy();
   await ensureServiceCustomerEmails();
+  await ensureCrmSchema();
   await ensureEmailTrackingSchema();
   await ensureBootstrapAdmin();
   await ensureInventoryOperations().then(()=>console.log('HTFO inventory schema checked')).catch(e=>console.error('HTFO inventory schema needs attention:',e));

@@ -29,7 +29,16 @@ const mapEvent=e=>({
   invalid:'bounced',invalid_email:'bounced',blocked:'failed',error:'failed',deferred:null
 }[String(e||'')]||null);
 
-export async function ensureEmailTrackingSchema(){
+let trackingSchemaPromise;
+export function ensureEmailTrackingSchema(){
+  trackingSchemaPromise ??= initializeEmailTrackingSchema().catch(error=>{
+    trackingSchemaPromise=undefined;
+    throw error;
+  });
+  return trackingSchemaPromise;
+}
+
+async function initializeEmailTrackingSchema(){
   await q(`CREATE TABLE IF NOT EXISTS crm_email_campaigns(
     id TEXT PRIMARY KEY,
     subject TEXT,

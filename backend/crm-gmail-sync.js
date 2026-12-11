@@ -83,7 +83,15 @@ function messageBody(payload){
   }
   return String(plain||htmlToText(html)||'').trim().slice(0,20000);
 }
-async function ensureSchema(){
+let syncSchemaPromise;
+function ensureSchema(){
+  syncSchemaPromise ??= initializeSchema().catch(error=>{
+    syncSchemaPromise=undefined;
+    throw error;
+  });
+  return syncSchemaPromise;
+}
+async function initializeSchema(){
   await q(`ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS direction TEXT NOT NULL DEFAULT 'outbound';
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS from_email TEXT;
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ;

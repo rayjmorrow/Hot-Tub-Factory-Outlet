@@ -25,7 +25,17 @@ const sid=()=>String(process.env.TWILIO_ACCOUNT_SID||'').trim();
 const token=()=>String(process.env.TWILIO_AUTH_TOKEN||'').trim();
 const salesNumber=()=>String(process.env.TWILIO_SALES_PHONE_NUMBER||process.env.TWILIO_PHONE_NUMBER||'').trim();
 
-async function ensure(){
+let crmSchemaPromise;
+export function ensureCrmSchema(){
+  crmSchemaPromise ??= initializeCrmSchema().catch(error=>{
+    crmSchemaPromise=undefined;
+    throw error;
+  });
+  return crmSchemaPromise;
+}
+const ensure=ensureCrmSchema;
+
+async function initializeCrmSchema(){
   await q(`ALTER TABLE crm_website_leads ADD COLUMN IF NOT EXISTS product_interest TEXT;
     ALTER TABLE crm_website_leads ADD COLUMN IF NOT EXISTS brand_interest TEXT;
     ALTER TABLE crm_website_leads ADD COLUMN IF NOT EXISTS model_interest TEXT;
