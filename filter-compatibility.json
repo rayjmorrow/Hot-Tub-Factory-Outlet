@@ -19,7 +19,13 @@
         "https://www.hottuboutpost.com/cal-spa-filter-50-sq-ft-female-coarse-thread-fil50-5d13h15fct-4/",
         "https://quickspaparts.com/Hot-Tub-Parts/Product-Details/Pumps/Pumps/100692/FIL50-5D13H15FCT-7"
       ],
-      "photoReference": "https://quickspaparts.com/Hot-Tub-Parts/Product-Details/Pumps/Pumps/100692/FIL50-5D13H15FCT-7"
+      "photoReference": "https://quickspaparts.com/Hot-Tub-Parts/Product-Details/Pumps/Pumps/100692/FIL50-5D13H15FCT-7",
+      "previewPrice": {
+        "cents": 7977,
+        "currency": "USD",
+        "source": "https://www.hottuboutpost.com/cal-spa-13x5-filter-50-sq-ft-female-coarse-thread-fil50-5d13h15fct-7-40508um/",
+        "checkedOn": "2026-12-11"
+      }
     },
     {
       "id": "cal-open",
@@ -36,7 +42,13 @@
       "sources": [
         "https://quickspaparts.com/Hot-Tub-Parts/Product-Details/filters/filter-cartridges/94978/FIL50-5D13H2OE-3"
       ],
-      "photoReference": "https://quickspaparts.com/Hot-Tub-Parts/Product-Details/filters/filter-cartridges/94978/FIL50-5D13H2OE-3"
+      "photoReference": "https://quickspaparts.com/Hot-Tub-Parts/Product-Details/filters/filter-cartridges/94978/FIL50-5D13H2OE-3",
+      "previewPrice": {
+        "cents": 5447,
+        "currency": "USD",
+        "source": "https://www.hottuboutpost.com/cal-spa-filter-50sqft-fil50-5d13h2oe-3/",
+        "checkedOn": "2026-12-11"
+      }
     },
     {
       "id": "fc-0359",
@@ -58,7 +70,13 @@
         "https://www.hottubparts.co.uk/210mm-platinum-spas-inspire-filter-cartridge-ss01/",
         "https://filbur.com/wp-content/uploads/2024/11/Filbur-Catalog-Reference-Guide.pdf#page=28"
       ],
-      "photoReference": "https://filbur.com/product/fc-0359/"
+      "photoReference": "https://filbur.com/product/fc-0359/",
+      "previewPrice": {
+        "cents": 3635,
+        "currency": "USD",
+        "source": "https://www.freshwatersystems.com/products/filbur-fc-0359-spa-filter-cartridge-for-pww50",
+        "checkedOn": "2026-12-11"
+      }
     },
     {
       "id": "innova-105-0509",
@@ -80,7 +98,13 @@
         "https://innovaspa.com/app/uploads/2023/08/Remplacement-Cartouche-Filtre-InnovaSpa-Anglais.pdf",
         "https://filbur.com/product/fc-0131/"
       ],
-      "photoReference": "https://innovaspa.com/en/product/filter"
+      "photoReference": "https://innovaspa.com/en/product/filter",
+      "previewPrice": {
+        "cents": 4164,
+        "currency": "USD",
+        "source": "https://s3.amazonaws.com/innovaspa.com/app/uploads/2026/02/12153828/2026-Catalog-our-spas_USA_V1.pdf#page=4",
+        "checkedOn": "2026-12-11"
+      }
     },
     {
       "id": "maax-108868",
@@ -100,7 +124,13 @@
       "sources": [
         "https://www.unicelfilters.com/wp-content/uploads/2026/02/2026-Unicel-Replacement-Guide.pdf#page=44"
       ],
-      "photoReference": "https://shop.doverpools.com/products/108868-m-series-filter-cartridge"
+      "photoReference": "https://shop.doverpools.com/products/108868-m-series-filter-cartridge",
+      "previewPrice": {
+        "cents": 3399,
+        "currency": "USD",
+        "source": "https://shop.doverpools.com/products/108868-m-series-filter-cartridge",
+        "checkedOn": "2026-12-11"
+      }
     },
     {
       "id": "dl756",

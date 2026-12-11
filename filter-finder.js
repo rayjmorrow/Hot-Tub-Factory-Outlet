@@ -51,7 +51,15 @@
     if (fitment?.notes) card.append(element('p', fitment.notes));
     if (fitment?.source) card.append(element('a', 'View compatibility reference', { href: fitment.source }));
     if (!purchase) {
-      card.append(element('p', 'Contact HTFO to confirm ordering and price.'));
+      const price = product.previewPrice;
+      if (price?.currency === 'USD' && Number.isSafeInteger(price.cents) && price.cents > 0 && price.source) {
+        const amount = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(price.cents / 100);
+        card.append(element('p', 'Preview price ' + amount + ' per cartridge'),
+          element('a', 'View price source', { href: price.source }),
+          element('p', 'Contact HTFO to confirm sourcing and fit.'));
+      } else {
+        card.append(element('p', 'Contact HTFO to confirm ordering and price.'));
+      }
       return card;
     }
 

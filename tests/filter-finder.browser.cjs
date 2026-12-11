@@ -82,11 +82,23 @@ test('documented shared cartridge, year guard, absent price and missing retail o
   }
   await page.route('**/retail-catalog.json', route => route.fulfill({ status: 503 }));
   await page.goto(finder('AquaSolus', 'Cove', '2025'));
-  await page.getByText('Contact HTFO to confirm ordering and price.').waitFor();
+  await page.getByText('Preview price $36.35 per cartridge').waitFor();
   await page.route('**/filter-compatibility.json', route => route.fulfill({ status: 503 }));
   await page.reload();
   await page.getByText(/Filter information could not be loaded/).waitFor();
   assert.equal(await page.locator('#brand').isDisabled(), true);
+});
+
+test('sourced U.S. price matches display per cartridge while ordering remains unavailable', async t => {
+  const page = await pageFor(t);
+  await page.goto(finder('Cal Spas', 'Aloha'));
+  await page.getByText('Preview price $79.77 per cartridge').waitFor();
+  await page.getByText('Preview price $54.47 per cartridge').waitFor();
+  assert.equal(await page.getByRole('link', { name: 'View price source' }).count(), 2);
+  assert.equal(await page.getByRole('button', { name: 'Add to cart' }).count(), 0);
+  await page.goto(finder('American Whirlpool', '101'));
+  await page.getByText('Contact HTFO to confirm ordering and price.').waitFor();
+  assert.equal(await page.getByRole('link', { name: 'View price source' }).count(), 0);
 });
 
 test('missing cartridge data and failed approved photo load fall back safely', async t => {
@@ -143,7 +155,7 @@ test('approved fixture SKU merges quantities across models and uses the existing
   product = fixture;
   duplicates = [{ ...fixture, sku: 'test-filter' }];
   await page.goto(finder('AquaSolus', 'Cove', '2025'));
-  await page.getByText('Contact HTFO to confirm ordering and price.').waitFor();
+  await page.getByText('Preview price $36.35 per cartridge').waitFor();
   assert.equal(await page.evaluate(() => HTFOCart.publishedFilter('TEST-FILTER')), undefined);
 });
 
