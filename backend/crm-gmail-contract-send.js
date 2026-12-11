@@ -52,7 +52,7 @@ export async function sendSignedPdfWithGmail({from,to,recipient,subject,message,
  return {id:result.id};
 }
 
-export async function sendCrmEmailWithGmail({from,to,recipient,subject,message,replyTo}){
+export async function sendCrmEmailWithGmail({from,to,recipient,subject,message,replyTo,html}){
   const sender=cleanHeader(from),destination=cleanHeader(to),reply=cleanHeader(replyTo||from);
   const valid=v=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
   if(!valid(sender)||!valid(destination)||!valid(reply))throw Error('CRM sender, recipient, or reply-to email is invalid');
@@ -60,9 +60,16 @@ export async function sendCrmEmailWithGmail({from,to,recipient,subject,message,r
   const recipientHeader=recipient?'"'+cleanHeader(recipient).replace(/"/g,'')+'" <'+destination+'>':destination;
   const subjectHeader=/[^\x20-\x7e]/.test(String(subject))?'=?UTF-8?B?'+Buffer.from(String(subject)).toString('base64')+'?=':cleanHeader(subject);
   const messageIdHeader='<'+crypto.randomUUID()+'@'+sender.split('@')[1]+'>';
-  const mime=['From: '+sender,'To: '+recipientHeader,'Reply-To: '+reply,'Subject: '+subjectHeader,'Message-ID: '+messageIdHeader,
-    'MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',
-    Buffer.from(String(message||'')).toString('base64'),''].join('\r\n');
+  const headers=['From: '+sender,'To: '+recipientHeader,'Reply-To: '+reply,'Subject: '+subjectHeader,
+    'Message-ID: '+messageIdHeader,'MIME-Version: 1.0'];
+  const mimePart=(type,value)=>['Content-Type: '+type+'; charset=UTF-8','Content-Transfer-Encoding: base64','',
+    ...(Buffer.from(String(value||'')).toString('base64').match(/.{1,76}/g)||[''])];
+  const boundary='htfo_'+crypto.randomBytes(12).toString('hex');
+  const content=html
+    ? ['Content-Type: multipart/alternative; boundary="'+boundary+'"','','--'+boundary,
+       ...mimePart('text/plain',message),'--'+boundary,...mimePart('text/html',html),'--'+boundary+'--']
+    : mimePart('text/plain',message);
+  const mime=[...headers,...content,''].join('\r\n');
   let response;
   try {
     response=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{

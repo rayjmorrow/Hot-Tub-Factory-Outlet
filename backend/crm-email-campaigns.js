@@ -1,4 +1,6 @@
 import { q, transaction } from './service-db.js';
+import { engagementMode, engagementTestAudienceAllowed, prepareTrackedCampaignMessage } from './crm-gmail-engagement.js';
+import { gmailCanonicalMessageId } from './crm-gmail-sync.js';
 import { sendCrmEmailWithGmail } from './crm-gmail-contract-send.js';
 
 export const normalizeEmail = value => String(value || '').trim().toLowerCase();
@@ -14,10 +16,10 @@ export function testAudienceAllowed(addresses) {
     addresses.every(address => allowed.has(normalizeEmail(address)));
 }
 
-export async function enqueueEmailCampaign({ id, actor, sender, subject, messages, mode }) {
+export async function enqueueEmailCampaign({ id, actor, sender, subject, messages, mode, engagement }) {
   return transaction(async query => {
-    const inserted = await query(`INSERT INTO crm_email_campaigns(id,subject,created_by,provider,sending_mode)
-      VALUES($1,$2,$3,'gmail',$4) ON CONFLICT(id) DO NOTHING RETURNING id`, [id, subject, actor, mode]);
+    const inserted = await query(`INSERT INTO crm_email_campaigns(id,subject,created_by,provider,sending_mode,engagement_mode)
+      VALUES($1,$2,$3,'gmail',$4,$5) ON CONFLICT(id) DO NOTHING RETURNING id`, [id, subject, actor, mode, engagement||null]);
     if (!inserted.rowCount) return;
     const seen = new Set();
     for (const message of messages) {
@@ -43,13 +45,13 @@ export async function runEmailCampaigns() {
       WHERE campaign_id IS NOT NULL AND status='sending' AND last_event_at < NOW()-interval '5 minutes'`);
     for (let i = 0; i < 10 && campaignMode() === mode; i++) {
       const { rows: [message] } = await q(`WITH next_message AS (
-        SELECT m.id,concat_ws(' ',l.first_name,l.last_name) AS name
+        SELECT m.id,c.engagement_mode,concat_ws(' ',l.first_name,l.last_name) AS name
         FROM crm_email_messages m JOIN crm_email_campaigns c ON c.id=m.campaign_id
         LEFT JOIN crm_website_leads l ON l.submission_id=m.submission_id
         WHERE c.provider='gmail' AND c.sending_mode=$1 AND m.status='pending'
         ORDER BY m.id LIMIT 1 FOR UPDATE OF m SKIP LOCKED
       ) UPDATE crm_email_messages m SET status='sending',last_event_at=NOW()
-      FROM next_message n WHERE m.id=n.id RETURNING m.*,n.name`, [mode]);
+      FROM next_message n WHERE m.id=n.id RETURNING m.*,n.name,n.engagement_mode`, [mode]);
       if (!message) break;
       await sendCampaignMessage(message, mode);
     }
@@ -59,20 +61,23 @@ export async function runEmailCampaigns() {
 }
 
 async function sendCampaignMessage(message, mode) {
-  const { id, submission_id, to_email, from_email, name, subject, body } = message;
+  const { id, submission_id, to_email, from_email, name, subject } = message;
   const { rowCount: eligible } = await q(`SELECT 1 FROM crm_website_leads l
     WHERE l.submission_id=$1 AND l.deleted_at IS NULL AND lower(trim(l.email))=$2
       AND NOT EXISTS (SELECT 1 FROM crm_email_messages m WHERE lower(m.to_email)=$2
         AND (m.unsubscribed_at IS NOT NULL OR m.complained_at IS NOT NULL))
       AND NOT EXISTS (SELECT 1 FROM crm_email_events e WHERE e.email=$2
         AND e.event_type IN ('unsubscribed','complained'))`, [submission_id, to_email]);
-  if (!eligible || (mode === 'test' && !testAudienceAllowed([to_email]))) {
+  const ineligibleTest = message.engagement_mode === 'test' &&
+    (engagementMode() !== 'test' || !engagementTestAudienceAllowed([to_email]));
+  if (!eligible || ineligibleTest || (mode === 'test' && !testAudienceAllowed([to_email]))) {
     await q("UPDATE crm_email_messages SET status='skipped',skipped_at=NOW(),last_event_at=NOW() WHERE id=$1", [id]);
     return;
   }
   let result;
   try {
-    result = await sendCrmEmailWithGmail({ from: from_email, to: to_email, recipient: name, subject, message: body });
+    const { text, html } = await prepareTrackedCampaignMessage(message);
+    result = await sendCrmEmailWithGmail({ from: from_email, to: to_email, recipient: name, subject, message: text, html });
   } catch (error) {
     const status = error.gmailOutcomeUnknown ? 'unknown' : 'failed';
     await q(`UPDATE crm_email_messages SET status=$2,last_event_at=NOW(),
@@ -82,7 +87,15 @@ async function sendCampaignMessage(message, mode) {
   await q(`UPDATE crm_email_messages SET status='accepted',accepted_at=NOW(),last_event_at=NOW(),
     provider_id=$2,gmail_thread_id=$3,gmail_message_id_header=$4 WHERE id=$1`,
   [id, result.messageId, result.threadId, result.messageIdHeader]);
-  if (mode === 'enabled') {
+  if (message.engagement_mode) {
+    try {
+      const canonical = await gmailCanonicalMessageId(from_email, result.messageId);
+      if (canonical) await q('UPDATE crm_email_messages SET gmail_message_id_header=$2 WHERE id=$1', [id,canonical]);
+    } catch (error) {
+      console.error('Gmail campaign Message-ID lookup error:', error.code || error.name);
+    }
+  }
+  if (mode === 'enabled' && message.engagement_mode !== 'test') {
     await q(`UPDATE crm_website_leads SET last_contacted_at=NOW(),last_activity_at=NOW(),
       pipeline_stage=CASE WHEN pipeline_stage='New Lead' THEN 'Attempted Contact' ELSE pipeline_stage END,
       updated_at=NOW() WHERE submission_id=$1`, [submission_id]);

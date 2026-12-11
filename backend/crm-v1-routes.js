@@ -11,6 +11,7 @@ import {authorizePaymentWebhook} from './crm-authorize-webhook.js';
 import { proposedSalesTermsReference } from './proposed-sales-terms-inhouse.js';
 import { q,transaction } from './service-db.js';
 import { requireAgreementReservation } from './htfo-agreement-reservation.js';
+import { engagementMode, engagementTestAudienceAllowed } from './crm-gmail-engagement.js';
 import { campaignMode, enqueueEmailCampaign, testAudienceAllowed } from './crm-email-campaigns.js';
 import { ensureEmailTrackingSchema } from './crm-email-tracking-routes.js';
 
@@ -255,7 +256,8 @@ router.post('/crm/v1/campaigns/email/preview',...guard,async(req,res)=>{try{
   const mode=campaignMode();
   const sendAllowed=mode==='enabled'||(mode==='test'&&isManager(req)&&testAudienceAllowed(rows.map(row=>row.email)));
   res.json({total:recipients.length,sendable:recipients.filter(x=>x.sendable).length,recipients,
-    request_id:randomBytes(18).toString('hex'),mode,sendAllowed});
+    request_id:randomBytes(18).toString('hex'),mode,sendAllowed,
+    engagementMode:engagementMode(),trackingTestAllowed:engagementMode()==='test'&&isManager(req)&&engagementTestAudienceAllowed(rows.map(row=>row.email))});
 }catch(e){res.status(500).json({error:e.message})}});
 
 router.post('/crm/v1/campaigns/email/send',...guard,async(req,res)=>{try{
@@ -274,11 +276,15 @@ router.post('/crm/v1/campaigns/email/send',...guard,async(req,res)=>{try{
   if(rows.length!==ids.length)return res.status(409).json({error:'The audience changed. Preview the campaign again.'});
   if(mode==='test'&&!testAudienceAllowed(rows.map(row=>row.email)))
     return res.status(403).json({error:'Controlled campaigns require up to five allowlisted test recipients.'});
+  const tracking=engagementMode();
+  if(req.body?.tracking_test===true&&(tracking!=='test'||!isManager(req)||!engagementTestAudienceAllowed(rows.map(row=>row.email))))
+    return res.status(403).json({error:'Tracking tests require manager access and an approved internal audience.'});
+  const engagement=tracking==='enabled'?'enabled':req.body?.tracking_test===true?'test':null;
   const actor=clean(req.user?.username)||clean(req.user?.name)||'HTFO Staff';
   const sender=staffEmail(req.user);
   if(!sender)return res.status(503).json({error:'Salesperson sender address is not configured.'});
   const campaignId='gmail-'+createHash('sha256').update(JSON.stringify([actor,requestId])).digest('hex');
-  await enqueueEmailCampaign({id:campaignId,actor,sender,subject,mode,messages:rows.map(row=>({
+  await enqueueEmailCampaign({id:campaignId,actor,sender,subject,mode,engagement,messages:rows.map(row=>({
     ...row,subject:merge(subject,row).replace(/\s*\[HTFO-CRM:[^\]]+\]/gi,'').trim(),body:merge(template,row)
   }))});
   res.status(202).json({ok:true,campaign_id:campaignId,total:rows.length,queued:true});

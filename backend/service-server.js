@@ -41,6 +41,7 @@ import htfoInventoryOperationsRoutes,{ensureInventoryOperations} from './htfo-in
 import crmHistoryRoutes from './crm-history-routes.js';
 import crmSchedulingRoutes,{runCrmScheduledMessages} from './crm-scheduling-routes.js';
 import crmEmailInboundRoutes from './crm-email-inbound-routes.js';
+import { engagementRouter } from './crm-gmail-engagement.js';
 import { runEmailCampaigns } from './crm-email-campaigns.js';
 import {syncGmailReplies} from './crm-gmail-sync.js';
 import crmEmailTrackingRoutes,{ensureEmailTrackingSchema,ensureBrevoEmailTrackingWebhook} from './crm-email-tracking-routes.js';
@@ -145,6 +146,7 @@ app.use('/api/service',crmHistoryRoutes);
 app.use('/api/service',crmSchedulingRoutes);
 app.use('/api/service',crmEmailInboundRoutes);
 app.use('/api/service',crmEmailTrackingRoutes);
+app.use('/email-engagement',engagementRouter);
 app.use('/api/service',serviceMessagingRoutes);
 app.use('/api/service',serviceEmailRoutes);
 app.use('/api/service',serviceBillingRoutes);

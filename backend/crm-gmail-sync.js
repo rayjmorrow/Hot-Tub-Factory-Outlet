@@ -50,6 +50,11 @@ async function gmail(mailbox,path){
   if(!r.ok)throw new Error(j.error?.message||('Gmail returned '+r.status+' for '+mailbox));
   return j;
 }
+export async function gmailCanonicalMessageId(mailbox, id) {
+  const sent=await gmail(mailbox,'messages/'+encodeURIComponent(id)+'?format=metadata&metadataHeaders=Message-ID');
+  return header(sent.payload,'Message-ID');
+}
+
 function decode(data){
   if(!data)return'';
   const s=String(data).replace(/-/g,'+').replace(/_/g,'/');
@@ -154,8 +159,7 @@ async function ingest(mailbox,msg){
         AND l.deleted_at IS NULL`,
     [msg.threadId,mailbox,fromEmail,receivedAt]);
     for (const candidate of candidates) {
-      const sent = await gmail(mailbox,'messages/'+encodeURIComponent(candidate.provider_id)+'?format=metadata&metadataHeaders=Message-ID');
-      const canonicalId = header(sent.payload,'Message-ID');
+      const canonicalId = await gmailCanonicalMessageId(mailbox,candidate.provider_id);
       if (!canonicalId || !replyIds.includes(canonicalId)) continue;
       const position=replyIds.lastIndexOf(canonicalId);
       if (!matched || position>matched.position) matched={...candidate,canonicalId,position};
