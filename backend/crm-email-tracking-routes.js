@@ -18,7 +18,7 @@ const mapEvent=e=>({
   unsubscribed:'unsubscribed',
   spam:'complained',
   hardBounce:'bounced',hard_bounce:'bounced',softBounce:'bounced',soft_bounce:'bounced',
-  invalid:'bounced',invalid_email:'bounced',blocked:'failed',error:'failed',deferred:'failed'
+  invalid:'bounced',invalid_email:'bounced',blocked:'failed',error:'failed',deferred:null
 }[String(e||'')]||null);
 
 export async function ensureEmailTrackingSchema(){
@@ -69,17 +69,17 @@ async function applyEvent(p){
   const ins=await q(`INSERT INTO crm_email_events(event_key,provider_id,email,event_type,event_at,url,raw)
     VALUES($1,$2,$3,$4,$5,$6,$7::jsonb) ON CONFLICT(event_key) DO NOTHING RETURNING event_key`,
     [eventKey,provider,email,kind,when.toISOString(),url,JSON.stringify(p)]);
-  if(!ins.rowCount)return false;
+  // Replay idempotent updates even if the event was received before the send record was inserted.
   const col={accepted:'accepted_at',delivered:'delivered_at',opened:'opened_at',clicked:'clicked_at',unsubscribed:'unsubscribed_at',complained:'complained_at',bounced:'bounced_at',failed:'failed_at'}[kind];
   const status={accepted:'accepted',delivered:'delivered',opened:'opened',clicked:'clicked',unsubscribed:'unsubscribed',complained:'complained',bounced:'bounced',failed:'failed'}[kind];
   if(col){
     if(kind==='clicked'){
-      await q(`UPDATE crm_email_messages SET ${col}=COALESCE(${col},$1),last_event_at=GREATEST(COALESCE(last_event_at,$1),$1),status=$2,click_url=COALESCE($3,click_url)
-        WHERE direction='outbound' AND ((provider_id IS NOT NULL AND provider_id=$4) OR ($5::text IS NOT NULL AND lower(to_email)=$5 AND created_at BETWEEN $1::timestamptz-interval '2 days' AND $1::timestamptz+interval '2 days'))`,
+      await q(`UPDATE crm_email_messages SET ${col}=LEAST(COALESCE(${col},$1),$1),last_event_at=GREATEST(COALESCE(last_event_at,$1),$1),status=CASE WHEN last_event_at IS NULL OR last_event_at <= $1 THEN $2 ELSE status END,click_url=COALESCE($3,click_url)
+        WHERE direction='outbound' AND provider_id=$4 AND $5::text IS NOT NULL AND lower(to_email)=$5`,
         [when.toISOString(),status,url,provider,email]);
     }else{
-      await q(`UPDATE crm_email_messages SET ${col}=COALESCE(${col},$1),last_event_at=GREATEST(COALESCE(last_event_at,$1),$1),status=$2
-        WHERE direction='outbound' AND ((provider_id IS NOT NULL AND provider_id=$3) OR ($4::text IS NOT NULL AND lower(to_email)=$4 AND created_at BETWEEN $1::timestamptz-interval '2 days' AND $1::timestamptz+interval '2 days'))`,
+      await q(`UPDATE crm_email_messages SET ${col}=LEAST(COALESCE(${col},$1),$1),last_event_at=GREATEST(COALESCE(last_event_at,$1),$1),status=CASE WHEN last_event_at IS NULL OR last_event_at <= $1 THEN $2 ELSE status END
+        WHERE direction='outbound' AND provider_id=$3 AND $4::text IS NOT NULL AND lower(to_email)=$4`,
         [when.toISOString(),status,provider,email]);
     }
   }
