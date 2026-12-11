@@ -112,7 +112,7 @@ router.get('/crm/v1/email-campaigns',...guard,async(req,res)=>{
       count(*) FILTER(WHERE m.skipped_at IS NOT NULL)::int skipped
       FROM crm_email_campaigns c LEFT JOIN crm_email_messages m ON m.campaign_id=c.id
       GROUP BY c.id,c.subject,c.created_by,c.created_at ORDER BY c.created_at DESC LIMIT 100`)).rows;
-    res.json({campaigns:rows});
+    res.json({campaigns:rows,tracking:{bulkSendingPaused:true,legacyGmailDeliveryAndEngagement:'unavailable',note:'Accepted is not delivered. Historical Gmail opens and clicks were not tracked; zero recorded events does not establish zero engagement.'}});
   }catch(e){res.status(500).json({error:e.message})}
 });
 
@@ -132,7 +132,7 @@ router.get('/crm/v1/email-campaigns/:id/stats',...guard,async(req,res)=>{
       delivered:n(r=>r.delivered_at),opened:n(r=>r.opened_at),clicked:n(r=>r.clicked_at),replied:n(r=>r.replied_at),
       unsubscribed:n(r=>r.unsubscribed_at),complained:n(r=>r.complained_at),bounced:n(r=>r.bounced_at),failed:n(r=>r.failed_at),skipped:n(r=>r.skipped_at)
     };
-    res.json({campaign,stats,recipients:rows});
+    res.json({campaign,stats,recipients:rows,tracking:{bulkSendingPaused:true,legacyGmailDeliveryAndEngagement:'unavailable',note:'Accepted is not delivered. Historical Gmail opens and clicks were not tracked; zero recorded events does not establish zero engagement.'}});
   }catch(e){res.status(500).json({error:e.message})}
 });
 
