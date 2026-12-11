@@ -127,13 +127,13 @@ async function ingest(mailbox,msg){
   const receivedAt=new Date(Number(msg.internalDate)||Date.now()).toISOString();
   const providerId='gmail:'+mailbox+':'+msg.id;
 
-  const duplicate=(await q('SELECT 1 FROM crm_email_messages WHERE provider_id=$1 LIMIT 1',[providerId])).rowCount ||
-    (await q('SELECT 1 FROM service_customer_emails WHERE provider_id=$1 LIMIT 1',[providerId])).rowCount;
-  if(duplicate)return{duplicate:true};
+  const existingSales=(await q('SELECT submission_id FROM crm_email_messages WHERE provider_id=$1 LIMIT 1',[providerId])).rows[0];
+  if(!existingSales&&(await q('SELECT 1 FROM service_customer_emails WHERE provider_id=$1 LIMIT 1',[providerId])).rowCount)
+    return{duplicate:true};
 
   const replyIds = String(header(payload,'In-Reply-To') || header(payload,'References') || '').match(/<[^<>]+>/g) || [];
   const automatic = String(header(payload,'Auto-Submitted') || 'no').toLowerCase() !== 'no';
-  const matched = !automatic && replyIds.length ? (await q(`SELECT m.id,m.submission_id,c.sending_mode
+  let matched = !automatic && replyIds.length ? (await q(`SELECT m.id,m.submission_id,c.sending_mode
     FROM crm_email_messages m JOIN crm_website_leads l USING(submission_id)
     LEFT JOIN crm_email_campaigns c ON c.id=m.campaign_id
     WHERE m.direction='outbound' AND m.gmail_message_id_header=ANY($1::text[])
@@ -142,28 +142,52 @@ async function ingest(mailbox,msg){
     ORDER BY array_position($1::text[],m.gmail_message_id_header) DESC LIMIT 1`,
     [replyIds,mailbox,fromEmail,receivedAt])).rows[0] : null;
 
+  // Gmail may replace the submitted Message-ID. Look up the actual sent message
+  // by Gmail ID within this mailbox and thread, then require the same exact header match.
+  if (!matched && !automatic && replyIds.length && msg.threadId) {
+    const {rows: candidates} = await q(`SELECT m.id,m.submission_id,m.provider_id,c.sending_mode
+      FROM crm_email_messages m JOIN crm_website_leads l USING(submission_id)
+      JOIN crm_email_campaigns c ON c.id=m.campaign_id
+      WHERE c.provider='gmail' AND m.direction='outbound' AND m.gmail_thread_id=$1
+        AND lower(m.from_email)=$2 AND lower(m.to_email)=$3 AND m.created_at <= $4::timestamptz
+        AND m.provider_id IS NOT NULL AND (m.replied_at IS NULL OR m.replied_at>$4::timestamptz)
+        AND l.deleted_at IS NULL`,
+    [msg.threadId,mailbox,fromEmail,receivedAt]);
+    for (const candidate of candidates) {
+      const sent = await gmail(mailbox,'messages/'+encodeURIComponent(candidate.provider_id)+'?format=metadata&metadataHeaders=Message-ID');
+      const canonicalId = header(sent.payload,'Message-ID');
+      if (!canonicalId || !replyIds.includes(canonicalId)) continue;
+      const position=replyIds.lastIndexOf(canonicalId);
+      if (!matched || position>matched.position) matched={...candidate,canonicalId,position};
+    }
+  }
+
+
+  if (existingSales && !matched) return {duplicate:true};
   if (!matched && mailboxes().includes(fromEmail)) return {skipped:true};
   const sales=matched || await matchSales(subject,fromEmail);
   if(sales){
     const inserted = await transaction(async query => {
       await query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[providerId]);
-      if((await query('SELECT 1 FROM crm_email_messages WHERE provider_id=$1 LIMIT 1',[providerId])).rowCount) return false;
-      await query(`INSERT INTO crm_email_messages(submission_id,to_email,subject,body,provider_id,status,created_by,direction,from_email,received_at,created_at)
+      const exists=(await query('SELECT 1 FROM crm_email_messages WHERE provider_id=$1 LIMIT 1',[providerId])).rowCount;
+      if (!exists) await query(`INSERT INTO crm_email_messages(submission_id,to_email,subject,body,provider_id,status,created_by,direction,from_email,received_at,created_at)
         VALUES($1,$2,$3,$4,$5,'received','gmail-sync','inbound',$6,$7,$7)`,
         [sales.submission_id,mailbox,subject,body,providerId,fromEmail,receivedAt]);
-      if (sales.sending_mode !== 'test') await query(`UPDATE crm_website_leads
+      if (!exists && sales.sending_mode !== 'test') await query(`UPDATE crm_website_leads
         SET last_activity_at=GREATEST(COALESCE(last_activity_at,$2::timestamptz),$2::timestamptz),
         pipeline_stage=CASE WHEN pipeline_stage IN ('New Lead','Attempted Contact') THEN 'Two Way Conversation' ELSE pipeline_stage END,updated_at=NOW()
         WHERE submission_id=$1`,[sales.submission_id,receivedAt]);
       if (matched) {
-        await query('UPDATE crm_email_messages SET replied_at=LEAST(replied_at,$2::timestamptz) WHERE id=$1',[matched.id,receivedAt]);
-      } else if (!automatic) {
+        await query(`UPDATE crm_email_messages SET replied_at=LEAST(replied_at,$2::timestamptz),
+          gmail_message_id_header=COALESCE($3,gmail_message_id_header) WHERE id=$1`,
+        [matched.id,receivedAt,matched.canonicalId||null]);
+      } else if (!exists && !automatic) {
         await query(`UPDATE crm_email_messages SET replied_at=COALESCE(replied_at,$2::timestamptz)
           WHERE id=(SELECT id FROM crm_email_messages WHERE submission_id=$1 AND direction='outbound'
             AND campaign_id IS NULL AND gmail_message_id_header IS NULL AND created_at <= $2::timestamptz
             ORDER BY created_at DESC LIMIT 1)`,[sales.submission_id,receivedAt]);
       }
-      return true;
+      return !exists;
     });
     return inserted?{sales:true}:{duplicate:true};
   }
