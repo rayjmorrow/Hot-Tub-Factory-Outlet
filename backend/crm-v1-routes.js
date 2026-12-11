@@ -11,6 +11,7 @@ import {authorizePaymentWebhook} from './crm-authorize-webhook.js';
 import { proposedSalesTermsReference } from './proposed-sales-terms-inhouse.js';
 import { q,transaction } from './service-db.js';
 import { requireAgreementReservation } from './htfo-agreement-reservation.js';
+import { campaignMode, enqueueEmailCampaign, testAudienceAllowed } from './crm-email-campaigns.js';
 import { ensureEmailTrackingSchema } from './crm-email-tracking-routes.js';
 
 const router=express.Router();
@@ -241,43 +242,36 @@ router.post('/crm/v1/campaigns/email/preview',...guard,async(req,res)=>{try{
   if(!ids.length||!subjectTpl||!bodyTpl)return res.status(400).json({error:'Recipients, subject and template are required'});
   const rows=(await q(`SELECT submission_id,first_name,last_name,email,product_interest,brand_interest,model_interest FROM crm_website_leads WHERE deleted_at IS NULL AND submission_id=ANY($1::text[])`,[ids])).rows;
   const recipients=rows.map(l=>({submission_id:l.submission_id,email:l.email,name:[l.first_name,l.last_name].filter(Boolean).join(' '),subject:merge(subjectTpl,l),body:merge(bodyTpl,l),sendable:Boolean(l.email)}));
-  res.json({total:recipients.length,sendable:recipients.filter(x=>x.sendable).length,recipients});
+  const mode=campaignMode();
+  const sendAllowed=mode==='enabled'||(mode==='test'&&isManager(req)&&testAudienceAllowed(rows.map(row=>row.email)));
+  res.json({total:recipients.length,sendable:recipients.filter(x=>x.sendable).length,recipients,
+    request_id:randomBytes(18).toString('hex'),mode,sendAllowed});
 }catch(e){res.status(500).json({error:e.message})}});
 
 router.post('/crm/v1/campaigns/email/send',...guard,async(req,res)=>{try{
-   if(true)return res.status(503).json({error:'Bulk email is temporarily paused while delivery failures are investigated. Individual CRM emails and agreements are unaffected.'});
-  await ensure();await ensureEmailTrackingSchema();
-  const ids=Array.isArray(req.body?.submission_ids)?req.body.submission_ids.map(clean).filter(Boolean).slice(0,250):[];
-  const subjectTpl=String(req.body?.subject||'').trim(),bodyTpl=String(req.body?.template||'').trim();
-  if(String(req.body?.confirm||'')!=='SEND')return res.status(400).json({error:'Campaign send requires confirmation'});
-  if(!ids.length||!subjectTpl||!bodyTpl)return res.status(400).json({error:'Recipients, subject and template are required'});
-  const rows=(await q(`SELECT submission_id,first_name,last_name,email,product_interest,brand_interest,model_interest FROM crm_website_leads WHERE deleted_at IS NULL AND submission_id=ANY($1::text[])`,[ids])).rows;
-  const campaignId='blast-'+Date.now().toString(36)+'-'+randomBytes(5).toString('hex');
-  const createdBy=clean(req.user?.name)||clean(req.user?.username)||'HTFO Staff';
-  await q('INSERT INTO crm_email_campaigns(id,subject,created_by) VALUES($1,$2,$3)',[campaignId,subjectTpl,createdBy]);
-  let sent=0,skipped=0,failed=0;
-  for(const l of rows){
-    const subject=merge(subjectTpl,l),body=merge(bodyTpl,l);
-    if(!l.email){
-      skipped++;
-      await q(`INSERT INTO crm_email_messages(submission_id,to_email,subject,body,status,created_by,direction,campaign_id,skipped_at)
-        VALUES($1,$2,$3,$4,'skipped',$5,'outbound',$6,NOW())`,[l.submission_id,'',subject,body,createdBy,campaignId]);
-      continue;
-    }
-    try{
-      const m=await email(l.email,subject,body,[l.first_name,l.last_name].filter(Boolean).join(' '),req.user,l.submission_id,[campaignId]);
-      await q(`INSERT INTO crm_email_messages(submission_id,to_email,subject,body,provider_id,status,created_by,direction,from_email,campaign_id,accepted_at,last_event_at)
-        VALUES($1,$2,$3,$4,$5,'accepted',$6,'outbound',$7,$8,NOW(),NOW())`,
-        [l.submission_id,l.email,subject,body,clean(m.messageId),createdBy,clean(m.from),campaignId]);
-      await q("UPDATE crm_website_leads SET last_contacted_at=NOW(),last_activity_at=NOW(),pipeline_stage=CASE WHEN pipeline_stage='New Lead' THEN 'Attempted Contact' ELSE pipeline_stage END,updated_at=NOW() WHERE submission_id=$1",[l.submission_id]);
-      sent++;
-    }catch(e){
-      failed++;
-      await q(`INSERT INTO crm_email_messages(submission_id,to_email,subject,body,status,created_by,direction,campaign_id,failed_at,last_event_at)
-        VALUES($1,$2,$3,$4,'failed',$5,'outbound',$6,NOW(),NOW())`,[l.submission_id,l.email||'',subject,body,createdBy,campaignId]).catch(()=>{});
-    }
-  }
-  res.json({ok:true,campaign_id:campaignId,total:rows.length,sent,skipped,failed});
+  const mode=campaignMode();
+  if(mode==='paused')return res.status(503).json({error:'Bulk email is paused.'});
+  if(mode==='test'&&!isManager(req))return res.status(403).json({error:'Controlled email testing requires manager access.'});
+  const ids=Array.isArray(req.body?.submission_ids)?[...new Set(req.body.submission_ids.map(clean).filter(Boolean))]:[];
+  const subject=clean(req.body?.subject),template=clean(req.body?.template),requestId=clean(req.body?.request_id);
+  if(req.body?.confirm!=='SEND')return res.status(400).json({error:'Campaign send requires confirmation.'});
+  if(!ids.length||ids.length>250||!subject||!template||!/^[a-f0-9]{36}$/i.test(requestId||''))
+    return res.status(400).json({error:'A preview request ID, 1–250 recipients, subject, and template are required.'});
+  await ensure();
+  await ensureEmailTrackingSchema();
+  const rows=(await q(`SELECT submission_id,first_name,last_name,email,product_interest,brand_interest,model_interest
+    FROM crm_website_leads WHERE deleted_at IS NULL AND submission_id=ANY($1::text[]) ORDER BY submission_id`,[ids])).rows;
+  if(rows.length!==ids.length)return res.status(409).json({error:'The audience changed. Preview the campaign again.'});
+  if(mode==='test'&&!testAudienceAllowed(rows.map(row=>row.email)))
+    return res.status(403).json({error:'Controlled campaigns require up to five allowlisted test recipients.'});
+  const actor=clean(req.user?.username)||clean(req.user?.name)||'HTFO Staff';
+  const sender=staffEmail(req.user);
+  if(!sender)return res.status(503).json({error:'Salesperson sender address is not configured.'});
+  const campaignId='gmail-'+createHash('sha256').update(JSON.stringify([actor,requestId])).digest('hex');
+  await enqueueEmailCampaign({id:campaignId,actor,sender,subject,mode,messages:rows.map(row=>({
+    ...row,subject:merge(subject,row).replace(/\s*\[HTFO-CRM:[^\]]+\]/gi,'').trim(),body:merge(template,row)
+  }))});
+  res.status(202).json({ok:true,campaign_id:campaignId,total:rows.length,queued:true});
 }catch(e){res.status(500).json({error:e.message})}});
 
 router.post('/crm/v1/campaigns/sms/send',...guard,async(req,res)=>{try{await ensure();const ids=Array.isArray(req.body?.submission_ids)?req.body.submission_ids.map(clean).filter(Boolean).slice(0,250):[],tpl=String(req.body?.template||'').trim();if(String(req.body?.confirm||'')!=='SEND')return res.status(400).json({error:'Campaign send requires confirmation'});if(!ids.length||!tpl)return res.status(400).json({error:'Recipients and template are required'});const rows=(await q(`SELECT submission_id,first_name,last_name,phone,product_interest,brand_interest,model_interest FROM crm_website_leads WHERE submission_id=ANY($1::text[])`,[ids])).rows;let sent=0,suppressed=0,failed=0;for(const l of rows){if(!l.phone||await opted(l.phone)){suppressed++;continue}try{const body=merge(tpl,l),m=await sms(l.phone,body);await q(`INSERT INTO crm_sms_messages(twilio_sid,direction,from_number,to_number,body,status,lead_submission_id) VALUES($1,'outbound',$2,$3,$4,$5,$6) ON CONFLICT(twilio_sid) DO NOTHING`,[m.sid,salesNumber(),l.phone,body,m.status||'queued',l.submission_id]);await q("UPDATE crm_website_leads SET last_contacted_at=NOW(),pipeline_stage=CASE WHEN pipeline_stage='New Lead' THEN 'Attempted Contact' ELSE pipeline_stage END,updated_at=NOW() WHERE submission_id=$1",[l.submission_id]);sent++}catch{failed++}}res.json({ok:true,total:rows.length,sent,suppressed,failed})}catch(e){res.status(500).json({error:e.message})}});

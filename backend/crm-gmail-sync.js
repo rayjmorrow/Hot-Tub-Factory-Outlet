@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { q } from './service-db.js';
+import { q, transaction } from './service-db.js';
 import { ensureServiceCustomerEmails } from './service-email-routes.js';
 
 const clean=v=>v==null?null:String(v).trim();
@@ -113,7 +113,7 @@ async function matchService(subject,fromEmail){
 async function ingest(mailbox,msg){
   const payload=msg.payload||{},subject=header(payload,'Subject')||'Re: HTFO message';
   const fromEmail=emailFromHeader(header(payload,'From'));
-  if(!fromEmail||mailboxes().includes(fromEmail))return{skipped:true};
+  if(!fromEmail)return{skipped:true};
   const body=messageBody(payload);
   if(!body)return{skipped:true};
   const receivedAt=new Date(Number(msg.internalDate)||Date.now()).toISOString();
@@ -123,18 +123,41 @@ async function ingest(mailbox,msg){
     (await q('SELECT 1 FROM service_customer_emails WHERE provider_id=$1 LIMIT 1',[providerId])).rowCount;
   if(duplicate)return{duplicate:true};
 
-  const sales=await matchSales(subject,fromEmail);
+  const replyIds = String(header(payload,'In-Reply-To') || header(payload,'References') || '').match(/<[^<>]+>/g) || [];
+  const automatic = String(header(payload,'Auto-Submitted') || 'no').toLowerCase() !== 'no';
+  const matched = !automatic && replyIds.length ? (await q(`SELECT m.id,m.submission_id,c.sending_mode
+    FROM crm_email_messages m JOIN crm_website_leads l USING(submission_id)
+    LEFT JOIN crm_email_campaigns c ON c.id=m.campaign_id
+    WHERE m.direction='outbound' AND m.gmail_message_id_header=ANY($1::text[])
+      AND lower(m.from_email)=$2 AND lower(m.to_email)=$3
+      AND m.created_at <= $4::timestamptz AND l.deleted_at IS NULL
+    ORDER BY array_position($1::text[],m.gmail_message_id_header) DESC LIMIT 1`,
+    [replyIds,mailbox,fromEmail,receivedAt])).rows[0] : null;
+
+  if (!matched && mailboxes().includes(fromEmail)) return {skipped:true};
+  const sales=matched || await matchSales(subject,fromEmail);
   if(sales){
-    await q(`INSERT INTO crm_email_messages(submission_id,to_email,subject,body,provider_id,status,created_by,direction,from_email,received_at,created_at)
-      VALUES($1,$2,$3,$4,$5,'received','gmail-sync','inbound',$6,$7,$7)`,
-      [sales.submission_id,mailbox,subject,body,providerId,fromEmail,receivedAt]);
-    await q(`UPDATE crm_website_leads SET last_activity_at=GREATEST(COALESCE(last_activity_at,$2::timestamptz),$2::timestamptz),
-      pipeline_stage=CASE WHEN pipeline_stage IN ('New Lead','Attempted Contact') THEN 'Two Way Conversation' ELSE pipeline_stage END,updated_at=NOW()
-      WHERE submission_id=$1`,[sales.submission_id,receivedAt]);
-    await q(`UPDATE crm_email_messages SET replied_at=COALESCE(replied_at,$2::timestamptz)
-      WHERE id=(SELECT id FROM crm_email_messages WHERE submission_id=$1 AND direction='outbound' ORDER BY created_at DESC LIMIT 1)`,
-      [sales.submission_id,receivedAt]).catch(()=>{});
-    return{sales:true};
+    const inserted = await transaction(async query => {
+      await query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[providerId]);
+      if((await query('SELECT 1 FROM crm_email_messages WHERE provider_id=$1 LIMIT 1',[providerId])).rowCount) return false;
+      await query(`INSERT INTO crm_email_messages(submission_id,to_email,subject,body,provider_id,status,created_by,direction,from_email,received_at,created_at)
+        VALUES($1,$2,$3,$4,$5,'received','gmail-sync','inbound',$6,$7,$7)`,
+        [sales.submission_id,mailbox,subject,body,providerId,fromEmail,receivedAt]);
+      if (sales.sending_mode !== 'test') await query(`UPDATE crm_website_leads
+        SET last_activity_at=GREATEST(COALESCE(last_activity_at,$2::timestamptz),$2::timestamptz),
+        pipeline_stage=CASE WHEN pipeline_stage IN ('New Lead','Attempted Contact') THEN 'Two Way Conversation' ELSE pipeline_stage END,updated_at=NOW()
+        WHERE submission_id=$1`,[sales.submission_id,receivedAt]);
+      if (matched) {
+        await query('UPDATE crm_email_messages SET replied_at=LEAST(replied_at,$2::timestamptz) WHERE id=$1',[matched.id,receivedAt]);
+      } else if (!automatic) {
+        await query(`UPDATE crm_email_messages SET replied_at=COALESCE(replied_at,$2::timestamptz)
+          WHERE id=(SELECT id FROM crm_email_messages WHERE submission_id=$1 AND direction='outbound'
+            AND campaign_id IS NULL AND gmail_message_id_header IS NULL AND created_at <= $2::timestamptz
+            ORDER BY created_at DESC LIMIT 1)`,[sales.submission_id,receivedAt]);
+      }
+      return true;
+    });
+    return inserted?{sales:true}:{duplicate:true};
   }
 
   const customer=await matchService(subject,fromEmail);

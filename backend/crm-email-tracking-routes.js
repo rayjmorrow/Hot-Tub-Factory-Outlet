@@ -1,6 +1,7 @@
 import express from 'express';
 import {createHash} from 'node:crypto';
 import jwt from 'jsonwebtoken';
+import { campaignMode } from './crm-email-campaigns.js';
 import { q } from './service-db.js';
 
 const router=express.Router();
@@ -10,7 +11,13 @@ const jwtSecret=()=>{if(!process.env.SERVICE_JWT_SECRET)throw new Error('SERVICE
 function auth(req,res,next){try{const raw=(req.headers.authorization||'').replace(/^Bearer\s+/i,'');if(!raw)return res.status(401).json({error:'Login required'});req.user=jwt.verify(raw,jwtSecret());next()}catch{return res.status(401).json({error:'Session expired or invalid'})}}
 function role(req,res,next){if(!['admin','owner','manager','service_manager','sales'].includes(String(req.user?.role||'').toLowerCase()))return res.status(403).json({error:'CRM access required'});next()}
 const guard=[auth,role];
-const coverage={bulkSendingPaused:true,provider:'gmail',deliveryConfirmation:'unavailable',openTracking:'not enabled',clickTracking:'not enabled',note:'Gmail acceptance is not delivery. Missing engagement data is unknown, not zero.'};
+const coverage=provider=>({
+  bulkSendingPaused:campaignMode()==='paused',
+  bulkSendingMode:campaignMode(),
+  provider,
+  unavailable:provider==='gmail'?['delivered','opened','clicked','bounced','complained','unsubscribed']:[],
+  note:provider==='gmail'?'Gmail acceptance confirms submission. Delivery and engagement metrics are unavailable. Replies are counted when Gmail headers identify the campaign message.':'Historical campaign counts reflect recorded events.'
+});
 const hookSecret=()=>key()?createHash('sha256').update('htfo-brevo-events:'+key()).digest('hex'):'';
 const mapEvent=e=>({
   request:'accepted',sent:'accepted',delivered:'delivered',
@@ -29,7 +36,9 @@ export async function ensureEmailTrackingSchema(){
     created_by TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
-  await q(`ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS gmail_thread_id TEXT;
+  await q(`ALTER TABLE crm_email_campaigns ADD COLUMN IF NOT EXISTS provider TEXT;
+    ALTER TABLE crm_email_campaigns ADD COLUMN IF NOT EXISTS sending_mode TEXT;
+    ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS gmail_thread_id TEXT;
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS gmail_message_id_header TEXT;
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS campaign_id TEXT;
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMPTZ;
@@ -54,7 +63,9 @@ export async function ensureEmailTrackingSchema(){
     raw JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
-  await q('CREATE INDEX IF NOT EXISTS idx_crm_email_campaign ON crm_email_messages(campaign_id,created_at DESC)');
+  await q(`CREATE INDEX IF NOT EXISTS idx_crm_email_campaign ON crm_email_messages(campaign_id,created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_crm_email_pending ON crm_email_messages(id) WHERE status='pending' AND campaign_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_crm_gmail_message_header ON crm_email_messages(gmail_message_id_header) WHERE gmail_message_id_header IS NOT NULL;`);
 }
 
 function eventTime(p){
@@ -115,7 +126,7 @@ router.get('/crm/v1/email-campaigns',...guard,async(req,res)=>{
       count(*) FILTER(WHERE m.skipped_at IS NOT NULL)::int skipped
       FROM crm_email_campaigns c LEFT JOIN crm_email_messages m ON m.campaign_id=c.id
       GROUP BY c.id,c.subject,c.created_by,c.created_at ORDER BY c.created_at DESC LIMIT 100`)).rows;
-    res.json({campaigns:rows,tracking:coverage});
+    res.json({campaigns:rows,tracking:coverage('gmail')});
   }catch(e){res.status(500).json({error:e.message})}
 });
 
@@ -124,18 +135,19 @@ router.get('/crm/v1/email-campaigns/:id/stats',...guard,async(req,res)=>{
     await ensureEmailTrackingSchema();
     const campaign=(await q('SELECT * FROM crm_email_campaigns WHERE id=$1',[req.params.id])).rows[0];
     if(!campaign)return res.status(404).json({error:'Campaign not found'});
-    const rows=(await q(`SELECT m.id,m.submission_id,m.to_email,m.status,m.created_at,m.accepted_at,m.delivered_at,m.opened_at,m.clicked_at,m.replied_at,m.unsubscribed_at,m.complained_at,m.bounced_at,m.failed_at,m.skipped_at,m.click_url,
+    const rows=(await q(`SELECT m.id,m.submission_id,m.to_email,m.status,m.created_at,m.accepted_at,m.delivered_at,m.opened_at,m.clicked_at,m.replied_at,m.unsubscribed_at,m.complained_at,m.bounced_at,m.failed_at,m.skipped_at,m.click_url,m.last_event_at,
       concat_ws(' ',l.first_name,l.last_name) name
       FROM crm_email_messages m LEFT JOIN crm_website_leads l ON l.submission_id=m.submission_id
       WHERE m.campaign_id=$1 ORDER BY COALESCE(m.last_event_at,m.created_at) DESC,m.id DESC`,[req.params.id])).rows;
     const n=k=>rows.filter(r=>k(r)).length,total=rows.length;
     const stats={
       all:total,
+      pending:n(r=>['pending','sending'].includes(r.status)),unknown:n(r=>r.status==='unknown'),
       accepted:n(r=>r.accepted_at||['accepted','sent','delivered','opened','clicked'].includes(r.status)),
       delivered:n(r=>r.delivered_at),opened:n(r=>r.opened_at),clicked:n(r=>r.clicked_at),replied:n(r=>r.replied_at),
       unsubscribed:n(r=>r.unsubscribed_at),complained:n(r=>r.complained_at),bounced:n(r=>r.bounced_at),failed:n(r=>r.failed_at),skipped:n(r=>r.skipped_at)
     };
-    res.json({campaign,stats,recipients:rows,tracking:coverage});
+    res.json({campaign,stats,recipients:rows,tracking:coverage(campaign.provider)});
   }catch(e){res.status(500).json({error:e.message})}
 });
 

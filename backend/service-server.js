@@ -41,6 +41,7 @@ import htfoInventoryOperationsRoutes,{ensureInventoryOperations} from './htfo-in
 import crmHistoryRoutes from './crm-history-routes.js';
 import crmSchedulingRoutes,{runCrmScheduledMessages} from './crm-scheduling-routes.js';
 import crmEmailInboundRoutes from './crm-email-inbound-routes.js';
+import { runEmailCampaigns } from './crm-email-campaigns.js';
 import {syncGmailReplies} from './crm-gmail-sync.js';
 import crmEmailTrackingRoutes,{ensureEmailTrackingSchema,ensureBrevoEmailTrackingWebhook} from './crm-email-tracking-routes.js';
 import serviceMessagingRoutes,{syncServiceTwilioMessages} from './service-messaging-routes.js';
@@ -198,6 +199,7 @@ try{
     syncGmailReplies(Number(process.env.GMAIL_SYNC_DAYS||30),150).then(r=>console.log('Initial Gmail reply sync:',r)).catch(e=>console.error('Initial Gmail reply sync error:',e));
   });
   setInterval(()=>runFulfillmentAutomation().catch(e=>console.error('Fulfillment automation error:',e)),60*60*1000).unref();
+  setInterval(()=>runEmailCampaigns().catch(e=>console.error('Gmail campaign worker error:',e)),5000).unref();
   setInterval(()=>runCrmScheduledMessages().catch(e=>console.error('CRM scheduled-message error:',e)),60*1000).unref();
   setInterval(()=>syncTwilioMessages(3,500).catch(e=>console.error('Twilio CRM sync error:',e)),60*1000).unref();
   setInterval(()=>syncServiceTwilioMessages(7,500).catch(e=>console.error('Service Twilio sync error:',e)),60*1000).unref();
