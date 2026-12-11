@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 const encode=x=>Buffer.from(x).toString('base64url');
+const sendTokens=new Map();
 const cleanHeader=x=>String(x||'').replace(/[\r\n]/g,' ').trim();
 function account(){
  const raw=String(process.env.GOOGLE_SERVICE_ACCOUNT_JSON||'').trim();
@@ -12,6 +13,8 @@ export function gmailContractConfigured(){
  try{account();return true}catch{return false}
 }
 async function gmailSendToken(mailbox){
+ const cached=sendTokens.get(mailbox);
+ if(cached?.expiresAt>Date.now()+60000)return cached.token;
  const sa=account(),now=Math.floor(Date.now()/1000);
  const jwt=encode(JSON.stringify({alg:'RS256',typ:'JWT'}))+'.'+encode(JSON.stringify({
   iss:sa.client_email,sub:mailbox,scope:'https://www.googleapis.com/auth/gmail.send',
@@ -22,6 +25,7 @@ async function gmailSendToken(mailbox){
  const response=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form,signal:AbortSignal.timeout(15000)});
  const data=await response.json().catch(()=>({}));
  if(!response.ok||!data.access_token)throw Error('Google Gmail sending authorization failed: '+String(data.error||'token unavailable')+'. Confirm Workspace domain-wide delegation includes gmail.send');
+ sendTokens.set(mailbox,{token:data.access_token,expiresAt:Date.now()+Math.min(Number(data.expires_in)||900,3600)*1000});
  return data.access_token;
 }
 export async function verifyGmailSendAccess(mailbox){await gmailSendToken(mailbox);return true;}
@@ -55,14 +59,25 @@ export async function sendCrmEmailWithGmail({from,to,recipient,subject,message,r
   const accessToken=await gmailSendToken(sender);
   const recipientHeader=recipient?'"'+cleanHeader(recipient).replace(/"/g,'')+'" <'+destination+'>':destination;
   const subjectHeader=/[^\x20-\x7e]/.test(String(subject))?'=?UTF-8?B?'+Buffer.from(String(subject)).toString('base64')+'?=':cleanHeader(subject);
-  const mime=['From: '+sender,'To: '+recipientHeader,'Reply-To: '+reply,'Subject: '+subjectHeader,
+  const messageIdHeader='<'+crypto.randomUUID()+'@'+sender.split('@')[1]+'>';
+  const mime=['From: '+sender,'To: '+recipientHeader,'Reply-To: '+reply,'Subject: '+subjectHeader,'Message-ID: '+messageIdHeader,
     'MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',
     Buffer.from(String(message||'')).toString('base64'),''].join('\r\n');
-  const response=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{
-    method:'POST',headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},
-    body:JSON.stringify({raw:Buffer.from(mime).toString('base64url')}),signal:AbortSignal.timeout(20000)
-  });
+  let response;
+  try {
+    response=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{
+      method:'POST',headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},
+      body:JSON.stringify({raw:Buffer.from(mime).toString('base64url')}),signal:AbortSignal.timeout(20000)
+    });
+  } catch (error) {
+    error.gmailOutcomeUnknown=true;
+    throw error;
+  }
   const result=await response.json().catch(()=>({}));
-  if(!response.ok||!result.id)throw Error('Gmail CRM delivery failed: '+String(result.error?.message||response.status));
-  return {messageId:result.id,from:sender};
+  if(!response.ok||!result.id){
+    const error=Error('Gmail CRM send failed: '+String(result.error?.message||response.status));
+    error.gmailOutcomeUnknown=response.ok||response.status>=500;
+    throw error;
+  }
+  return {messageId:result.id,from:sender,threadId:result.threadId||null,messageIdHeader};
 }
