@@ -41,6 +41,7 @@ textarea{min-height:100px;resize:vertical}.btn{border:0;border-radius:9px;paddin
 <section id="emailStatsView" hidden>
   <div class="card table-card">
     <div class="bulk-head"><div><h2 style="margin:0;color:var(--navy)">Bulk Email Stats</h2><div class="small">Delivery and engagement for each CRM email blast. Click any status to see the exact recipients.</div></div><div><label style="margin:0 0 5px">Email blast</label><select id="emailCampaignSelect"><option value="">Choose a campaign…</option></select></div></div>
+    <p class="small" id="bulkCoverage"></p>
     <div class="bulk-stats" id="bulkStats"></div>
     <div class="bulk-tabs" id="bulkTabs"></div>
     <div class="bulk-table" id="bulkRecipientTable"><div class="empty">Choose an email blast to view statistics.</div></div>
@@ -296,27 +297,32 @@ $('#todayBtn').onclick=()=>showMyDay(false);$('#teamDayBtn').onclick=()=>showMyD
 $('#reportsBtn').onclick=async()=>{try{const r=await api('/crm/v1/reports/summary?days=30'),o=r.overall;alert(`Last 30 days\nLeads: ${o.leads}\nAppointments set: ${o.appointments}\nShowroom visits: ${o.showroom_visits}\nQuoted: ${o.quoted}\nWon: ${o.sold}\nLost: ${o.lost}`)}catch(e){alert(e.message)}};
 $('#importBtn').onclick=async()=>{if(!confirm('Sync HighLevel contacts and reconcile opportunity status, stage, value and ownership now? Existing CRM records will be updated, not duplicated.'))return;$('#status').textContent='Syncing HighLevel contacts…';try{const r=await api('/crm/v1/import/highlevel',{method:'POST',body:'{}'});$('#status').textContent='Reconciling HighLevel opportunities…';const x=await api('/crm/v1/reconcile/highlevel',{method:'POST',body:'{}'});$('#status').textContent='Syncing communication activity…';const a=await api('/crm/v1/sync/highlevel-activity',{method:'POST',body:'{}'});alert(`HighLevel reconciliation complete. Contacts imported: ${r.imported}, contacts updated: ${r.updated}. Opportunities matched: ${x.matched}. Open: ${x.open}, Won: ${x.won}, Lost: ${x.lost}. Unmatched: ${x.unmatched}. Communication activity matched: ${a.matched}.`);await load()}catch(e){alert(e.message);$('#status').textContent=e.message}};
 
-const emailStatKeys=['all','accepted','delivered','opened','clicked','replied','unsubscribed','complained','bounced','failed','skipped'];
-const emailStatLabels={all:'All',accepted:'Accepted',delivered:'Delivered',opened:'Opened',clicked:'Clicked',replied:'Replied',unsubscribed:'Unsubscribed',complained:'Complained',bounced:'Bounced',failed:'Failed',skipped:'Skipped'};
+let campaignRequestId=null,emailStatsRefresh=null;
+const emailStatKeys=['all','accepted','delivered','opened','clicked','replied','unsubscribed','complained','bounced','failed','skipped','pending','unknown'];
+const emailStatLabels={all:'All',accepted:'Accepted',delivered:'Delivered',opened:'Opened',clicked:'Clicked',replied:'Replied',unsubscribed:'Unsubscribed',complained:'Complained',bounced:'Bounced',failed:'Failed',skipped:'Skipped',pending:'Queued',unknown:'Outcome unknown'};
 function emailRecipientStatus(r){
-  if(r.complained_at)return'complained';if(r.unsubscribed_at)return'unsubscribed';if(r.bounced_at)return'bounced';if(r.failed_at)return'failed';if(r.clicked_at)return'clicked';if(r.opened_at)return'opened';if(r.delivered_at)return'delivered';if(r.skipped_at)return'skipped';return'accepted'
+  if(['pending','sending'].includes(r.status))return'pending';if(r.status==='unknown')return'unknown';if(r.replied_at)return'replied';
+  if(r.complained_at)return'complained';if(r.unsubscribed_at)return'unsubscribed';if(r.bounced_at)return'bounced';if(r.failed_at)return'failed';if(r.clicked_at)return'clicked';if(r.opened_at)return'opened';if(r.delivered_at)return'delivered';if(r.skipped_at)return'skipped';return emailRecipientMatches(r,'accepted')?'accepted':'unknown'
 }
 function emailRecipientMatches(r,k){
   if(k==='all')return true;
+  if(k==='pending')return ['pending','sending'].includes(r.status);
+  if(k==='unknown')return emailRecipientStatus(r)==='unknown';
   const field={accepted:'accepted_at',delivered:'delivered_at',opened:'opened_at',clicked:'clicked_at',replied:'replied_at',unsubscribed:'unsubscribed_at',complained:'complained_at',bounced:'bounced_at',failed:'failed_at',skipped:'skipped_at'}[k];
   if(k==='accepted')return Boolean(r.accepted_at||['accepted','sent','delivered','opened','clicked'].includes(r.status));
   return Boolean(field&&r[field])
 }
 function latestEmailEvent(r){
-  const xs=['complained_at','unsubscribed_at','bounced_at','failed_at','clicked_at','opened_at','delivered_at','accepted_at','skipped_at','created_at'].map(k=>r[k]).filter(Boolean).map(x=>new Date(x)).filter(x=>Number.isFinite(x.getTime()));
+  const xs=['complained_at','unsubscribed_at','bounced_at','failed_at','clicked_at','opened_at','delivered_at','accepted_at','skipped_at','replied_at','last_event_at','created_at'].map(k=>r[k]).filter(Boolean).map(x=>new Date(x)).filter(x=>Number.isFinite(x.getTime()));
   return xs.length?new Date(Math.max(...xs.map(x=>x.getTime()))):null
 }
 function fmtPct(n,total){return total?((Number(n||0)/Number(total))*100).toFixed(2)+'%':'0%'}
 function renderEmailStats(){
-  const d=emailStatsData;if(!d){$('#bulkStats').innerHTML='';$('#bulkTabs').innerHTML='';$('#bulkRecipientTable').innerHTML='<div class="empty">Choose an email blast to view statistics.</div>';return}
+  const d=emailStatsData;$('#bulkCoverage').textContent=d?.tracking?.note||'';if(!d){$('#bulkStats').innerHTML='';$('#bulkTabs').innerHTML='';$('#bulkRecipientTable').innerHTML='<div class="empty">Choose an email blast to view statistics.</div>';return}
   const total=Number(d.stats.all||0);
-  $('#bulkStats').innerHTML=emailStatKeys.map(k=>`<button class="bulk-stat ${emailStatsFilter===k?'active':''}" data-email-stat="${k}"><span>${emailStatLabels[k]}</span><b>${Number(d.stats[k]||0)}</b>${k==='all'?'':`<em>${fmtPct(d.stats[k],total)}</em>`}</button>`).join('');
-  $('#bulkTabs').innerHTML=emailStatKeys.map(k=>`<button class="${emailStatsFilter===k?'active':''}" data-email-stat="${k}">${emailStatLabels[k]}</button>`).join('');
+  const keys=emailStatKeys.filter(k=>!d.tracking?.unavailable?.includes(k) && (d.campaign?.provider==='gmail'||!['pending','unknown'].includes(k)));
+  $('#bulkStats').innerHTML=keys.map(k=>`<button class="bulk-stat ${emailStatsFilter===k?'active':''}" data-email-stat="${k}"><span>${emailStatLabels[k]}</span><b>${Number(d.stats[k]||0)}</b>${k==='all'?'':`<em>${fmtPct(d.stats[k],total)}</em>`}</button>`).join('');
+  $('#bulkTabs').innerHTML=keys.map(k=>`<button class="${emailStatsFilter===k?'active':''}" data-email-stat="${k}">${emailStatLabels[k]}</button>`).join('');
   document.querySelectorAll('[data-email-stat]').forEach(b=>b.onclick=()=>{emailStatsFilter=b.dataset.emailStat;renderEmailStats()});
   const rows=(d.recipients||[]).filter(r=>emailRecipientMatches(r,emailStatsFilter));
   $('#bulkRecipientTable').innerHTML=rows.length?`<table><thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Date updated</th><th>Clicked link</th></tr></thead><tbody>${rows.map(r=>{const s=emailRecipientStatus(r),when=latestEmailEvent(r);return `<tr><td>${esc(r.name||'—')}</td><td>${esc(r.to_email||'')}</td><td><span class="email-status ${s}">${esc(emailStatLabels[s]||s)}</span></td><td>${when?esc(when.toLocaleString()):'—'}</td><td>${r.click_url?`<span title="${esc(r.click_url)}">${esc(r.click_url.length>70?r.click_url.slice(0,67)+'…':r.click_url)}</span>`:'—'}</td></tr>`}).join('')}</tbody></table>`:'<div class="empty">No recipients in this status.</div>';
@@ -330,10 +336,18 @@ async function loadEmailCampaigns(){
     sel.value=choose;if(choose)await loadEmailCampaignStats(choose);else renderEmailStats();
   }catch(e){$('#bulkRecipientTable').innerHTML='<div class="empty">'+esc(e.message)+'</div>'}
 }
-async function loadEmailCampaignStats(id){
+async function loadEmailCampaignStats(id,refresh=false){
+  clearTimeout(emailStatsRefresh);
   if(!id){emailStatsData=null;renderEmailStats();return}
-  $('#bulkRecipientTable').innerHTML='<div class="empty">Loading email statistics…</div>';
-  try{emailStatsData=await api('/crm/v1/email-campaigns/'+encodeURIComponent(id)+'/stats');emailStatsFilter='all';renderEmailStats()}catch(e){$('#bulkRecipientTable').innerHTML='<div class="empty">'+esc(e.message)+'</div>'}
+  if(!refresh)$('#bulkRecipientTable').innerHTML='<div class="empty">Loading email statistics…</div>';
+  try{
+    const data=await api('/crm/v1/email-campaigns/'+encodeURIComponent(id)+'/stats');
+    if($('#emailCampaignSelect').value!==id)return;
+    emailStatsData=data;
+    if(!refresh)emailStatsFilter='all';
+    renderEmailStats();
+    if(data.stats.pending)emailStatsRefresh=setTimeout(()=>loadEmailCampaignStats(id,true),5000);
+  }catch(e){$('#bulkRecipientTable').innerHTML='<div class="empty">'+esc(e.message)+'</div>'}
 }
 $('#emailCampaignSelect').onchange=e=>loadEmailCampaignStats(e.target.value);
 
@@ -350,7 +364,7 @@ function refreshCampaignAudience(){
   $('#campaignTemplate').placeholder=channel==='email'?'Hi {FirstName},\n\nI wanted to follow up about your {Product} interest...':'Hi {FirstName}, our {Model} floor model is being discounted for quick sale as the 2027s are arriving. Contact me for a new low price.';
   $('#campaignPreview').innerHTML='<div class="empty">Preview the campaign to see each personalized message.</div>';
   $('#campaignStatus').textContent='';
-  campaignReady=[];$('#sendCampaign').disabled=true;
+  campaignReady=[];campaignRequestId=null;$('#sendCampaign').disabled=true;
 }
 $('#campaignBtn').onclick=()=>{campaignMode='filtered';$('#campaignWrap').classList.add('show');refreshCampaignAudience()};
 $('#campaignChannel').onchange=refreshCampaignAudience;
@@ -367,7 +381,11 @@ $('#previewCampaign').onclick=async()=>{
       $('#campaignPreview').innerHTML=p.recipients.map(r=>`<div class="event ${r.suppressed?'note':'sms-out'}"><div class="when">${esc(r.name||r.phone)} · ${r.suppressed?esc(r.reason||'Suppressed'):'Ready'}</div><pre>${esc(r.body)}</pre></div>`).join('')||'<div class="empty">No recipients.</div>';
     }else{
       const p=await api('/crm/v1/campaigns/email/preview',{method:'POST',body:JSON.stringify({submission_ids:rows.map(x=>x.submission_id),subject,template})});
-      campaignReady=p.recipients.filter(r=>r.sendable).map(r=>r.submission_id);$('#sendCampaign').disabled=!campaignReady.length;$('#campaignStatus').textContent=`${p.sendable} sendable by email`;
+      if($('#campaignChannel').value!==channel||$('#campaignTemplate').value.trim()!==template||$('#campaignSubject').value.trim()!==subject)return;
+      campaignReady=p.recipients.filter(r=>r.sendable).map(r=>r.submission_id);
+      campaignRequestId=p.request_id;
+      $('#sendCampaign').disabled=!campaignReady.length||!p.sendAllowed;
+      $('#campaignStatus').textContent=p.sendAllowed?`${p.sendable} ready by email`:p.mode==='test'?'Controlled testing is limited to allowlisted recipients and managers.':'Bulk email is paused.';
       $('#campaignPreview').innerHTML=p.recipients.map(r=>`<div class="event ${r.sendable?'sms-out':'note'}"><div class="when">${esc(r.name||r.email||'No email')} · ${r.sendable?'Ready':'No email'}</div><b>${esc(r.subject)}</b><pre>${esc(r.body)}</pre></div>`).join('')||'<div class="empty">No recipients.</div>';
     }
   }catch(e){$('#campaignStatus').textContent=e.message}
@@ -379,14 +397,15 @@ $('#sendCampaign').onclick=async()=>{
   $('#campaignStatus').textContent='Sending…';$('#sendCampaign').disabled=true;
   try{
     const path=channel==='email'?'/crm/v1/campaigns/email/send':'/crm/v1/campaigns/sms/send';
-    const payload={submission_ids:campaignReady,template,confirm:'SEND'};if(channel==='email')payload.subject=subject;
+    const payload={submission_ids:campaignReady,template,confirm:'SEND'};if(channel==='email'){payload.subject=subject;payload.request_id=campaignRequestId}
     const r=await api(path,{method:'POST',body:JSON.stringify(payload)});
-    $('#campaignStatus').textContent=channel==='email'?`Sent ${r.sent} · Skipped ${r.skipped} · Failed ${r.failed}`:`Sent ${r.sent} · Suppressed ${r.suppressed} · Failed ${r.failed}`;
+    $('#campaignStatus').textContent=channel==='email'?`Campaign queued for ${r.total} recipients. Open Email Blasts to check progress.`:`Sent ${r.sent} · Suppressed ${r.suppressed} · Failed ${r.failed}`;
+    if(channel==='email'){campaignReady=[];campaignRequestId=null}
     if(channel==='email'&&r.campaign_id){await loadEmailCampaigns().catch(()=>{});$('#emailCampaignSelect').value=r.campaign_id;await loadEmailCampaignStats(r.campaign_id).catch(()=>{})}
     await load()
   }catch(e){$('#campaignStatus').textContent=e.message;$('#sendCampaign').disabled=false}
 };
-$('#campaignTemplate').oninput=$('#campaignSubject').oninput=()=>{campaignReady=[];$('#sendCampaign').disabled=true};
+$('#campaignTemplate').oninput=$('#campaignSubject').oninput=()=>{campaignReady=[];campaignRequestId=null;$('#sendCampaign').disabled=true};
 stages.forEach(s=>$('#stage').insertAdjacentHTML('beforeend',`<option>${s}</option>`));
 start();
 </script>
