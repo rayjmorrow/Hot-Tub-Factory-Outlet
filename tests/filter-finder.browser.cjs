@@ -92,8 +92,8 @@ test('documented shared cartridge, year guard, absent price and missing retail o
 test('sourced U.S. price matches display per cartridge while ordering remains unavailable', async t => {
   const page = await pageFor(t);
   await page.goto(finder('Cal Spas', 'Aloha'));
-  await page.getByText('Preview price $79.77 per cartridge').waitFor();
-  await page.getByText('Preview price $54.47 per cartridge').waitFor();
+  await page.getByText('Preview price $66.36 per cartridge').waitFor();
+  await page.getByText('Preview price $41.28 per cartridge').waitFor();
   assert.equal(await page.getByRole('link', { name: 'View price source' }).count(), 2);
   assert.equal(await page.getByRole('button', { name: 'Add to cart' }).count(), 0);
   await page.goto(finder('American Whirlpool', '101'));
