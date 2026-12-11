@@ -113,6 +113,7 @@
         <div class="actions" style="margin-top:28px">
           <a class="btn primary" href="index.html#specials">See This Week's Special</a>
           <a class="btn secondary" href="hot-tubs.html">Shop ${x.name} Models</a>
+          <a class="btn secondary" href="filter-finder.html?brand=${encodeURIComponent(x.name)}">Replacement Filters</a>
         </div>
         ${heroExtra}
       </div>

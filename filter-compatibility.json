@@ -1,83 +1,190 @@
 {
-  "version": 1,
+  "version": 2,
   "products": [
     {
       "id": "cal-threaded",
-      "name": "Cal Spas closed top / female-threaded cartridge",
-      "parts": [
-        "FIL50-5D13H15FCT-7",
+      "name": "Cal Spas closed-top filter",
+      "oemParts": [
+        "FIL50-5D13H15FCT-7"
+      ],
+      "equivalents": [
         "40508UM"
       ],
-      "fit": "Closed top; female coarse thread",
-      "status": "candidate"
+      "dimensions": "About 5 in diameter × 13 in high",
+      "areaSqFt": 50,
+      "top": "Closed with handle",
+      "bottom": "Nominal 1½ in female coarse SAE thread",
+      "status": "verified",
+      "sources": [
+        "https://www.hottuboutpost.com/cal-spa-filter-50-sq-ft-female-coarse-thread-fil50-5d13h15fct-4/",
+        "https://quickspaparts.com/Hot-Tub-Parts/Product-Details/Pumps/Pumps/100692/FIL50-5D13H15FCT-7"
+      ],
+      "photoReference": "https://quickspaparts.com/Hot-Tub-Parts/Product-Details/Pumps/Pumps/100692/FIL50-5D13H15FCT-7"
     },
     {
       "id": "cal-open",
-      "name": "Cal Spas open-end cartridge",
-      "parts": [
+      "name": "Cal Spas open-at-both-ends filter",
+      "oemParts": [
         "FIL50-5D13H2OE-3"
       ],
-      "fit": "Open both ends",
-      "status": "candidate"
+      "equivalents": [],
+      "dimensions": "5 in diameter × 13 in high",
+      "areaSqFt": 50,
+      "top": "2 in opening",
+      "bottom": "2 in opening",
+      "status": "verified",
+      "sources": [
+        "https://quickspaparts.com/Hot-Tub-Parts/Product-Details/filters/filter-cartridges/94978/FIL50-5D13H2OE-3"
+      ],
+      "photoReference": "https://quickspaparts.com/Hot-Tub-Parts/Product-Details/filters/filter-cartridges/94978/FIL50-5D13H2OE-3"
     },
     {
       "id": "fc-0359",
-      "name": "Coarse male-thread cartridge",
-      "parts": [
-        "FC-0359",
-        "6CH-940",
-        "PWW50P3"
+      "name": "Filbur FC-0359 filter",
+      "oemParts": [
+        "Waterway 817-0050"
       ],
-      "fit": "Closed top; male coarse thread",
-      "status": "candidate"
+      "equivalents": [
+        "Unicel 6CH-940",
+        "Pleatco PWW50P3"
+      ],
+      "dimensions": "6 in diameter × 8¼ in long",
+      "areaSqFt": 40,
+      "top": "Closed with handle",
+      "bottom": "1½ in male coarse SAE thread",
+      "status": "verified",
+      "sources": [
+        "https://filbur.com/product/fc-0359/",
+        "https://www.hottubparts.co.uk/210mm-platinum-spas-inspire-filter-cartridge-ss01/",
+        "https://filbur.com/wp-content/uploads/2024/11/Filbur-Catalog-Reference-Guide.pdf#page=28"
+      ],
+      "photoReference": "https://filbur.com/product/fc-0359/"
     },
     {
       "id": "innova-105-0509",
-      "name": "Innova cartridge",
-      "parts": [
+      "name": "InnovaSpa 105-0509 filter",
+      "oemParts": [
         "105-0509"
       ],
-      "status": "candidate"
+      "equivalents": [
+        "Pleatco PGS25P4",
+        "Unicel 4CH-24",
+        "Filbur FC-0131"
+      ],
+      "dimensions": "FC-0131 equivalent: 4⅝ in diameter × 9¾ in long",
+      "areaSqFt": 25,
+      "top": "Closed with handle (FC-0131)",
+      "bottom": "1½ in male pipe thread (FC-0131)",
+      "status": "verified",
+      "sources": [
+        "https://innovaspa.com/app/uploads/2023/08/Remplacement-Cartouche-Filtre-InnovaSpa-Anglais.pdf",
+        "https://filbur.com/product/fc-0131/"
+      ],
+      "photoReference": "https://innovaspa.com/en/product/filter"
     },
     {
       "id": "maax-108868",
-      "name": "MAAX 25 sq. ft. cartridge",
-      "parts": [
+      "name": "MAAX 108868 replacement filter",
+      "oemParts": [
         "108868"
       ],
-      "status": "candidate"
+      "equivalents": [
+        "Unicel 5CH-25",
+        "Darlly 50258"
+      ],
+      "dimensions": "5⅝ in diameter × 6 in long (Unicel 5CH-25)",
+      "areaSqFt": 25,
+      "top": null,
+      "bottom": "1½ in male pipe thread (MPT)",
+      "status": "pending",
+      "sources": [
+        "https://www.unicelfilters.com/wp-content/uploads/2026/02/2026-Unicel-Replacement-Guide.pdf#page=44"
+      ],
+      "photoReference": "https://shop.doverpools.com/products/108868-m-series-filter-cartridge"
     },
     {
       "id": "dl756",
-      "name": "American Whirlpool cartridge",
-      "parts": [
-        "DL756"
+      "name": "Darlly DL756 filter",
+      "oemParts": [],
+      "equivalents": [
+        "DL756",
+        "Darlly 50451",
+        "Unicel C-5345",
+        "Pleatco PLBS50"
       ],
-      "status": "candidate"
+      "dimensions": "13 cm diameter × 25 cm long",
+      "areaSqFt": 50,
+      "top": "5 cm opening",
+      "bottom": "5 cm opening",
+      "status": "verified",
+      "sources": [
+        "https://darlly.eu/dl756-sanistream-direct-line-spa-filter",
+        "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+      ],
+      "photoReference": "https://1stopspas.com/product/dl756-hot-tub-filter/"
     },
     {
       "id": "sc745",
-      "name": "American Whirlpool cartridge",
-      "parts": [
-        "SC745"
+      "name": "Darlly SC745 filter",
+      "oemParts": [],
+      "equivalents": [
+        "SC745",
+        "Darlly 50201",
+        "Unicel 5CH-203",
+        "Pleatco PLAS35"
       ],
-      "status": "candidate"
+      "dimensions": "13 cm diameter × 21 cm long",
+      "areaSqFt": 30,
+      "top": "Closed",
+      "bottom": "7.5 cm fine thread",
+      "status": "verified",
+      "sources": [
+        "https://darlly.eu/sc745-spa-cartridge-filter",
+        "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+      ],
+      "photoReference": "https://fripool-media.sodcloud.com/shop_data/files/PRO/pro_des_055744.pdf#page=19"
     },
     {
       "id": "sc744",
-      "name": "American Whirlpool cartridge",
-      "parts": [
-        "SC744"
+      "name": "Darlly SC744 filter",
+      "oemParts": [],
+      "equivalents": [
+        "SC744",
+        "Darlly 80501",
+        "Unicel C-8450",
+        "Pleatco PCS50N"
       ],
-      "status": "candidate"
+      "dimensions": "20 cm diameter × 23 cm long",
+      "areaSqFt": 50,
+      "top": "5 cm opening",
+      "bottom": "5 cm male slip fitting",
+      "status": "verified",
+      "sources": [
+        "https://darlly.eu/sc744-spa-cartridge-filter",
+        "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+      ],
+      "photoReference": "https://www.poolfeeling.de/whirlpool-filter-sc744"
     },
     {
       "id": "sc749",
-      "name": "American Whirlpool cartridge",
-      "parts": [
-        "SC749"
+      "name": "Darlly SC749 filter",
+      "oemParts": [],
+      "equivalents": [
+        "SC749",
+        "Darlly 80753",
+        "Unicel C-8475",
+        "Pleatco PCS75N"
       ],
-      "status": "candidate"
+      "dimensions": "20 cm diameter × 33 cm long",
+      "areaSqFt": 75,
+      "top": "5 cm opening",
+      "bottom": "5 cm male slip fitting",
+      "status": "verified",
+      "sources": [
+        "https://darlly.eu/sc749-spa-cartridge-filter",
+        "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+      ],
+      "photoReference": "https://1stopspas.com/product/sc749-hot-tub-filter/"
     }
   ],
   "brands": {
@@ -91,218 +198,187 @@
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Balboa": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Kona": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Hawaiian": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Maui": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Balboa Plus": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Kona Plus": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Hawaiian Plus": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Maui Plus": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Pacifica Plus": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Tropical Plus": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Atlantic Plus": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Bel Air Plus": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Costa": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Baja": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Avalon": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Cancun": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Atlantic": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Bel Air": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Malibu": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Atlantic X": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Bel Air X": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Avalon X": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Cancun X": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Malibu X": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Crown": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Monarch": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Royal": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Legacy": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "El Grande": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         },
         "Newporter": {
           "candidates": [
             "cal-threaded",
             "cal-open"
-          ],
-          "verification": "pending"
+          ]
         }
       }
     },
@@ -315,49 +391,81 @@
           "candidates": [
             "fc-0359"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "fc-0359",
+              "status": "documented",
+              "source": "https://ecospatexas.com/wp-content/uploads/2024/08/ECO-SPA-MANUAL-MODELS-E1-E5_3-01-2024-B-GECKO.pdf#page=11",
+              "notes": "The Eco Spa manual lists FC-0359 and Pro-Line P6CH-940. Confirm the build and cartridge count."
+            }
+          ]
         },
         "E2": {
           "candidates": [
             "fc-0359"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "fc-0359",
+              "status": "documented",
+              "source": "https://ecospatexas.com/wp-content/uploads/2024/08/ECO-SPA-MANUAL-MODELS-E1-E5_3-01-2024-B-GECKO.pdf#page=11",
+              "notes": "The Eco Spa manual lists FC-0359 and Pro-Line P6CH-940. Confirm the build and cartridge count."
+            }
+          ]
         },
         "E3": {
           "candidates": [
             "fc-0359"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "fc-0359",
+              "status": "documented",
+              "source": "https://ecospatexas.com/wp-content/uploads/2024/08/ECO-SPA-MANUAL-MODELS-E1-E5_3-01-2024-B-GECKO.pdf#page=11",
+              "notes": "The Eco Spa manual lists FC-0359 and Pro-Line P6CH-940. Confirm the build and cartridge count."
+            }
+          ]
         },
         "E4": {
           "candidates": [
             "fc-0359"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "fc-0359",
+              "status": "documented",
+              "source": "https://ecospatexas.com/wp-content/uploads/2024/08/ECO-SPA-MANUAL-MODELS-E1-E5_3-01-2024-B-GECKO.pdf#page=11",
+              "notes": "The Eco Spa manual lists FC-0359 and Pro-Line P6CH-940. Confirm the build and cartridge count."
+            }
+          ]
         },
         "E5": {
           "candidates": [
             "fc-0359"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "fc-0359",
+              "status": "documented",
+              "source": "https://ecospatexas.com/wp-content/uploads/2024/08/ECO-SPA-MANUAL-MODELS-E1-E5_3-01-2024-B-GECKO.pdf#page=11",
+              "notes": "The Eco Spa manual lists FC-0359 and Pro-Line P6CH-940. Confirm the build and cartridge count."
+            }
+          ]
         },
         "E5 DLUX": {
           "candidates": [
             "fc-0359"
-          ],
-          "verification": "pending"
+          ]
         },
         "E6": {
           "candidates": [
             "fc-0359"
-          ],
-          "verification": "pending"
+          ]
         },
         "E6 DLUX": {
           "candidates": [
             "fc-0359"
-          ],
-          "verification": "pending"
+          ]
         }
       }
     },
@@ -370,182 +478,277 @@
           "candidates": [
             "fc-0359"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "fc-0359",
+              "status": "verified",
+              "source": "https://aquasolus.com/wp-content/uploads/2025/06/Brook-AquaSolus-Spec-Sheet-2025-US-1.pdf",
+              "quantity": 2,
+              "fromYear": 2025,
+              "throughYear": 2025,
+              "notes": "Applies to the 2025 U.S. configuration shown on the spec sheet. AquaSolus lists SS01; a distributor cross-references it to FC-0359.",
+              "manufacturerPart": "SS01"
+            }
+          ]
         },
         "Cypress": {
           "candidates": [
             "fc-0359"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "fc-0359",
+              "status": "verified",
+              "source": "https://aquasolus.com/wp-content/uploads/2025/06/Cypress-AquaSolus-Spec-Sheet-2025-US-1.pdf",
+              "quantity": 2,
+              "fromYear": 2025,
+              "throughYear": 2025,
+              "notes": "Applies to the 2025 U.S. configuration shown on the spec sheet. AquaSolus lists SS01; a distributor cross-references it to FC-0359.",
+              "manufacturerPart": "SS01"
+            }
+          ]
         },
         "Zephyr": {
           "candidates": [
             "fc-0359"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "fc-0359",
+              "status": "documented",
+              "source": "https://aquasolus.com/wp-content/uploads/2024/09/Zephyr-AquaSolus-Spec-Sheet-2025-English.pdf",
+              "notes": "The published non-U.S. specification lists two SS01 cartridges. Confirm the U.S. configuration and quantity with HTFO.",
+              "manufacturerPart": "SS01"
+            }
+          ]
         },
         "Cove": {
           "candidates": [
             "fc-0359"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "fc-0359",
+              "status": "verified",
+              "source": "https://aquasolus.com/wp-content/uploads/2024/09/Cove-AquaSolus-Spec-Sheet-2025-US.pdf",
+              "quantity": 2,
+              "fromYear": 2025,
+              "throughYear": 2025,
+              "notes": "Applies to the 2025 U.S. configuration shown on the spec sheet. AquaSolus lists SS01; a distributor cross-references it to FC-0359.",
+              "manufacturerPart": "SS01"
+            }
+          ]
         },
         "Sierra": {
           "candidates": [
             "fc-0359"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "fc-0359",
+              "status": "verified",
+              "source": "https://aquasolus.com/wp-content/uploads/2025/09/Sierra-AquaSolus-Spec-Sheet-2025-US.pdf",
+              "quantity": 2,
+              "fromYear": 2025,
+              "throughYear": 2025,
+              "notes": "Applies to the 2025 U.S. configuration shown on the spec sheet. AquaSolus lists SS01; a distributor cross-references it to FC-0359.",
+              "manufacturerPart": "SS01"
+            }
+          ]
         },
         "Eden": {
           "candidates": [
             "fc-0359"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "fc-0359",
+              "status": "verified",
+              "source": "https://aquasolus.com/wp-content/uploads/2025/06/Eden-AquaSolus-Spec-Sheet-2025-US-1.pdf",
+              "quantity": 2,
+              "fromYear": 2025,
+              "throughYear": 2025,
+              "notes": "Applies to the 2025 U.S. configuration shown on the spec sheet. AquaSolus lists SS01; a distributor cross-references it to FC-0359.",
+              "manufacturerPart": "SS01"
+            }
+          ]
         },
         "Harmony": {
           "candidates": [
             "fc-0359"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "fc-0359",
+              "status": "verified",
+              "source": "https://aquasolus.com/wp-content/uploads/2024/09/Harmony-AquaSolus-Spec-Sheet-2025-US.pdf",
+              "quantity": 2,
+              "fromYear": 2025,
+              "throughYear": 2025,
+              "notes": "Applies to the 2025 U.S. configuration shown on the spec sheet. AquaSolus lists SS01; a distributor cross-references it to FC-0359.",
+              "manufacturerPart": "SS01"
+            }
+          ]
         },
         "Calma": {
           "candidates": [
             "fc-0359"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "fc-0359",
+              "status": "documented",
+              "source": "https://aquasolus.com/wp-content/uploads/2025/06/Calma-AquaSolus-Spec-Sheet-2025-English-1.pdf",
+              "notes": "The published non-U.S. specification lists two SS01 cartridges. Confirm the U.S. configuration and quantity with HTFO.",
+              "manufacturerPart": "SS01"
+            }
+          ]
         },
         "Aspen": {
           "candidates": [
             "fc-0359"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "fc-0359",
+              "status": "documented",
+              "source": "https://aquasolus.com/wp-content/uploads/2024/09/Aspen_Spec-Sheet_UK.pdf",
+              "notes": "The published non-U.S. specification lists two SS01 cartridges. Confirm the U.S. configuration and quantity with HTFO.",
+              "manufacturerPart": "SS01"
+            }
+          ]
         },
         "Cascade": {
           "candidates": [
             "fc-0359"
-          ],
-          "verification": "pending"
+          ]
         },
         "Serenity": {
           "candidates": [
             "fc-0359"
-          ],
-          "verification": "pending"
+          ]
         },
         "Solstice": {
           "candidates": [
             "fc-0359"
-          ],
-          "verification": "pending"
+          ]
         },
         "Zenith": {
           "candidates": [
             "fc-0359"
-          ],
-          "verification": "pending"
+          ]
         }
       }
     },
     "Vita Spas": {
       "options": [
-        "fc-0359",
         "maax-108868"
       ],
       "models": {
         "Joli": {
           "candidates": [
-            "maax-108868",
-            "fc-0359"
+            "maax-108868"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "maax-108868",
+              "status": "documented",
+              "source": "https://shop.doverpools.com/products/108868-m-series-filter-cartridge"
+            }
+          ]
         },
         "Elegant": {
           "candidates": [
-            "maax-108868",
-            "fc-0359"
+            "maax-108868"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "maax-108868",
+              "status": "documented",
+              "source": "https://shop.doverpools.com/products/108868-m-series-filter-cartridge"
+            }
+          ]
         },
         "Intrigue": {
           "candidates": [
-            "maax-108868",
-            "fc-0359"
+            "maax-108868"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "maax-108868",
+              "status": "documented",
+              "source": "https://shop.doverpools.com/products/108868-m-series-filter-cartridge"
+            }
+          ]
         },
         "Image": {
           "candidates": [
-            "maax-108868",
-            "fc-0359"
+            "maax-108868"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "maax-108868",
+              "status": "documented",
+              "source": "https://shop.doverpools.com/products/108868-m-series-filter-cartridge"
+            }
+          ]
         },
         "Voeux": {
           "candidates": [
-            "maax-108868",
-            "fc-0359"
+            "maax-108868"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "maax-108868",
+              "status": "documented",
+              "source": "https://shop.doverpools.com/products/108868-m-series-filter-cartridge"
+            }
+          ]
         },
         "Duet": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         },
         "Amour": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         },
         "Luxe": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         },
         "Sensation": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         },
         "Trio": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         },
         "Prestige": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         },
         "Monarque": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         },
         "Envie": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         },
         "Salon": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         },
         "Grand": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         },
         "Cabaret": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         },
         "Riviera": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         },
         "Vivre": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         },
         "Rendezvous": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         },
         "Mystique": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         }
       }
     },
@@ -557,34 +760,52 @@
         "Storm": {
           "candidates": [
             "innova-105-0509"
-          ],
-          "verification": "pending"
+          ]
         },
         "Fantom": {
           "candidates": [
             "innova-105-0509"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "innova-105-0509",
+              "status": "documented",
+              "source": "https://innovaspa.com/app/uploads/2023/05/701-G-0019_PIE%CC%80CES-DE-BASE-BASIC-PARTS-FANTOM-BIL.pdf"
+            }
+          ]
         },
         "Monsoon": {
           "candidates": [
             "innova-105-0509"
-          ],
-          "verification": "pending"
+          ]
         },
         "Stream 110V": {
           "candidates": [
             "innova-105-0509"
           ],
-          "verification": "pending",
-          "candidateQuantity": 2
+          "fitments": [
+            {
+              "productId": "innova-105-0509",
+              "status": "documented",
+              "source": "https://innovaspa.com/app/uploads/2023/05/701-G-0046_BRINGING-SPA-HOME-GUIDE-STREAM-ENGLISH.pdf",
+              "quantity": 2,
+              "notes": "InnovaSpa specifies two for the documented dual-voltage Stream. Confirm your build year with HTFO."
+            }
+          ]
         },
         "Stream 220V": {
           "candidates": [
             "innova-105-0509"
           ],
-          "verification": "pending",
-          "candidateQuantity": 2
+          "fitments": [
+            {
+              "productId": "innova-105-0509",
+              "status": "documented",
+              "source": "https://innovaspa.com/app/uploads/2023/05/701-G-0046_BRINGING-SPA-HOME-GUIDE-STREAM-ENGLISH.pdf",
+              "quantity": 2,
+              "notes": "InnovaSpa specifies two for the documented dual-voltage Stream. Confirm your build year with HTFO."
+            }
+          ]
         }
       }
     },
@@ -600,143 +821,263 @@
           "candidates": [
             "dl756"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "dl756",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "151": {
           "candidates": [
             "dl756"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "dl756",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "160": {
           "candidates": [
             "dl756"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "dl756",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "171": {
           "candidates": [
             "dl756"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "dl756",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "250": {
           "candidates": [
             "sc745"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc745",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "261": {
           "candidates": [
             "sc745"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc745",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "270": {
           "candidates": [
             "sc745"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc745",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "271": {
           "candidates": [
             "sc745"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc745",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "280": {
           "candidates": [
             "sc745"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc745",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "281": {
           "candidates": [
             "sc745"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc745",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "282": {
           "candidates": [
             "sc745"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc745",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "451": {
           "candidates": [
             "sc744"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc744",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "460": {
           "candidates": [
             "sc744"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc744",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "461": {
           "candidates": [
             "sc744"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc744",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "470": {
           "candidates": [
             "sc749"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc749",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "471": {
           "candidates": [
             "sc749"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc749",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "472": {
           "candidates": [
             "sc749"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc749",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "480": {
           "candidates": [
             "sc749"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc749",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "481": {
           "candidates": [
             "sc749"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc749",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "880": {
           "candidates": [
             "sc749"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc749",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "881": {
           "candidates": [
             "sc749"
           ],
-          "verification": "pending"
+          "fitments": [
+            {
+              "productId": "sc749",
+              "status": "documented",
+              "source": "https://darlly.eu/DarllyNews/what-filter-does-my-american-whirlpool-use-/"
+            }
+          ]
         },
         "982": {
-          "candidates": [],
-          "verification": "pending"
+          "candidates": []
         }
       }
     }
   },
   "policy": {
-    "recommendationRequires": [
-      "verified model and model year compatibility",
-      "verified cartridge dimensions and end fittings",
-      "approved supplier SKU"
-    ],
-    "availability": "not verified",
-    "pricing": "not approved",
-    "customerProfile": "Future authenticated server-side spa ownership and purchase history; do not infer fit from purchase alone."
+    "verifiedFit": "One sourced fitment covering the selected model year and a verified cartridge record.",
+    "commerce": "An approved, source-confirmed SKU in the shared retail catalog is required.",
+    "photo": "Use photo only for rights-cleared, exact cartridge imagery. photoReference links to the original publisher."
   }
 }

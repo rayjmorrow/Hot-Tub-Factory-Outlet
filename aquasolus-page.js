@@ -13,7 +13,7 @@
         <p class="lede">AquaSolus pairs contemporary styling with ergonomic comfort, hydrotherapy, premium audio and easy-to-understand collections. It is a strong choice for shoppers who want a modern wellness spa without getting buried in confusing model families.</p>
         <div class="actions" style="margin-top:28px">
           <a class="btn primary" href="index.html#specials">See This Week's Special</a>
-          <a class="btn secondary" href="hot-tubs.html">Shop AquaSolus Models</a>
+          <a class="btn secondary" href="hot-tubs.html">Shop AquaSolus Models</a> <a class="btn secondary" href="filter-finder.html?brand=AquaSolus">Replacement Filters</a>
         </div>
         <a class="text-link" href="https://aquasolus.com/us/hot-tubs/" target="_blank" rel="noopener">Explore the complete AquaSolus collection ↗</a>
       </div>

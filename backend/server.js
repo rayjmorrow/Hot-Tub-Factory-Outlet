@@ -17,8 +17,9 @@ app.use(express.json({limit:'256kb',verify:(req,_res,buffer)=>{if(req.path==='/a
 installVoucherRoutes(app);
 
 const money=n=>Math.round((Number(n)||0)*100)/100;
-const {products: retailProducts}=JSON.parse(readFileSync(new URL('../retail-catalog.json',import.meta.url),'utf8'));
+const {products: retailProducts,excluded: excludedProducts=[]}=JSON.parse(readFileSync(new URL('../retail-catalog.json',import.meta.url),'utf8'));
 const retailCatalog=new Map();
+const excludedRetailSkus=new Set(excludedProducts.map(product=>String(product.sku).trim().toLowerCase()));
 for(const product of retailProducts){
   const key=String(product.sku||'').trim().toLowerCase();
   if(!key||retailCatalog.has(key)||!Number.isSafeInteger(product.price_cents)||product.price_cents<=0){
@@ -117,7 +118,10 @@ async function verifiedStoreItems(rawItems){
   return Promise.all(items.map(async x=>{
     if(!x.cover_form_id){
       const product=retailCatalog.get(x.id.toLowerCase());
-      if(!product)throw new Error('An item in your cart is unavailable. Remove it before continuing.');
+      if(!product || (product.type==='spa-filter' && (
+        product.approved!==true || product.availability!=='available-to-order'
+        || excludedRetailSkus.has(product.sku.trim().toLowerCase())
+      )))throw new Error('An item in your cart is unavailable. Remove it before continuing.');
       return {...x,id:product.sku,name:product.name.slice(0,31),description:product.name,original_price:product.price_cents/100};
     }
     if(x.autoship||x.quantity!==1||!/^COV-[A-Z0-9]{16}$/.test(x.cover_form_id)){

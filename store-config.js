@@ -1,5 +1,5 @@
 window.HTFO_STORE_CONFIG={
-  apiBase:"https://hot-tub-factory-outlet.onrender.com",
+  apiBase:["localhost","127.0.0.1","[::1]"].includes(location.hostname) ? "" : "https://hot-tub-factory-outlet.onrender.com",
   authorizeMode:"production",
   shippingEnabled:true,
   pickupEnabled:true

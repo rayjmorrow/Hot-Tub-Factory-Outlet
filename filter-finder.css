@@ -1,0 +1,30 @@
+.finder { background: #f4f8fb; color: #082642; }
+.finder .header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.finder .header nav { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+.finder .header a { color: inherit; font-weight: 750; }
+.finder .logo img { width: clamp(110px, 20vw, 188px); height: auto; }
+.finder-wrap { width: min(1080px, 100% - 40px); margin-inline: auto; }
+.finder-intro { background: #082642; color: white; padding: clamp(36px, 7vw, 84px) 0; }
+.finder-intro h1 { max-width: 16ch; margin: 0 0 16px; font-size: clamp(35px, 5.4vw, 68px); line-height: 1.04; }
+.finder-intro p { max-width: 54ch; margin: 0; color: #deedf5; }
+.finder-content { padding-block: 24px 90px; }
+.finder-choices, .finder-results { display: grid; gap: 16px; }
+.finder-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 20px; background: white; border: 1px solid #d5e3ea; border-radius: 14px; }
+.finder label { display: block; font-weight: 700; }
+.finder select, .finder input { box-sizing: border-box; display: block; width: 100%; min-height: 44px; margin-top: 6px; padding: 8px; border: 1px solid #718e9e; border-radius: 8px; background: white; color: #082642; font: inherit; }
+.finder select:disabled { background: #edf2f6; color: #485f70; }
+.finder-status { margin-block: 24px 16px; font-weight: 700; }
+.finder-results { grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr)); }
+.finder-product { padding: 20px; border: 1px solid #c8dce8; border-radius: 14px; background: white; overflow-wrap: anywhere; }
+.finder-product h2, .finder-help h2 { margin: 0 0 12px; font-size: 1.3rem; }
+.finder-product img { display: block; width: 100%; height: 210px; object-fit: contain; }
+.finder-product dl { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 8px; }
+.finder-product dt { font-weight: 700; }
+.finder-product dd { margin: 0; }
+.finder-product form { display: grid; gap: 12px; }
+.finder-product a, .finder-help a { color: #075985; font-weight: 700; }
+.finder-help { margin-top: 24px; padding: 20px; border-radius: 14px; background: #e5f1f8; }
+.finder-help p { max-width: 70ch; }
+@media (max-width: 640px) {
+  .finder-choices { grid-template-columns: 1fr; }
+}
