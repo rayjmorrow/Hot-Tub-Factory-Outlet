@@ -20,14 +20,15 @@ function mailboxes(){
   const configured=String(process.env.GMAIL_SYNC_MAILBOXES||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
   return configured.length?configured:DEFAULT_MAILBOXES;
 }
-async function accessToken(mailbox){
-  const cached=tokenCache.get(mailbox);
+export async function googleWorkspaceAccessToken(mailbox,scope='https://www.googleapis.com/auth/gmail.readonly'){
+  const cacheKey=JSON.stringify([mailbox,scope]);
+  const cached=tokenCache.get(cacheKey);
   if(cached&&cached.expiresAt>Date.now()+120000)return cached.token;
   const sa=serviceAccount(),now=Math.floor(Date.now()/1000);
   const header=b64url(JSON.stringify({alg:'RS256',typ:'JWT'}));
   const payload=b64url(JSON.stringify({
     iss:sa.client_email,
-    scope:'https://www.googleapis.com/auth/gmail.readonly',
+    scope,
     aud:'https://oauth2.googleapis.com/token',
     iat:now,
     exp:now+3600,
@@ -39,12 +40,12 @@ async function accessToken(mailbox){
   const form=new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion});
   const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form,signal:AbortSignal.timeout(15000)});
   const j=await r.json().catch(()=>({}));
-  if(!r.ok)throw new Error(j.error_description||j.error||('Google token request returned '+r.status));
-  tokenCache.set(mailbox,{token:j.access_token,expiresAt:Date.now()+(Number(j.expires_in)||3600)*1000});
+  if(!r.ok||!j.access_token)throw new Error(j.error_description||j.error||('Google token request returned '+r.status));
+  tokenCache.set(cacheKey,{token:j.access_token,expiresAt:Date.now()+(Number(j.expires_in)||3600)*1000});
   return j.access_token;
 }
 async function gmail(mailbox,path){
-  const token=await accessToken(mailbox);
+  const token=await googleWorkspaceAccessToken(mailbox);
   const r=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/'+path,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});
   const j=await r.json().catch(()=>({}));
   if(!r.ok)throw new Error(j.error?.message||('Gmail returned '+r.status+' for '+mailbox));

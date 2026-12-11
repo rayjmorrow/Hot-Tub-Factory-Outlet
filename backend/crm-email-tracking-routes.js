@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { parse } from 'csv-parse/sync';
 import { gmailCanonicalMessageId } from './crm-gmail-sync.js';
+import { deliverySyncMode } from './crm-google-delivery.js';
 import { engagementMode } from './crm-gmail-engagement.js';
 import { campaignMode } from './crm-email-campaigns.js';
 import { q } from './service-db.js';
@@ -19,9 +20,12 @@ const coverage=(provider,engagement)=>({
   bulkSendingMode:campaignMode(),
   provider,
   engagementMode:engagementMode(),
+  deliverySyncMode:deliverySyncMode(),
   unavailable:provider==='gmail'?(engagement?['bounced','complained','unsubscribed']:['delivered','opened','clicked','bounced','complained','unsubscribed']):[],
   note:provider==='gmail'?(engagement
-    ? 'Delivery comes from imported Google Workspace Email Log Search records. Missing delivery evidence is unknown. Opens count image loads. Automated tools can trigger opens and clicks.'
+    ? (deliverySyncMode()==='enabled'
+      ? 'Delivery syncs automatically from Google Workspace. Missing delivery evidence is unknown. Opens count image loads. Automated tools can trigger opens and clicks.'
+      : 'Delivery comes from Google Workspace logs. Missing delivery evidence is unknown. Opens count image loads. Automated tools can trigger opens and clicks.')
     : 'Gmail acceptance confirms submission. This campaign has no delivery, open, or click tracking. Replies are matched to the Gmail message.')
     : 'Historical campaign counts reflect recorded events.'
 });
@@ -57,6 +61,8 @@ async function initializeEmailTrackingSchema(){
     ALTER TABLE crm_email_campaigns ADD COLUMN IF NOT EXISTS engagement_mode TEXT;
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS open_token TEXT;
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS delivery_evidence TEXT;
+    ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS delivery_source TEXT;
+    ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS delivery_header_checked_at TIMESTAMPTZ;
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS gmail_thread_id TEXT;
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS gmail_message_id_header TEXT;
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS campaign_id TEXT;
@@ -160,7 +166,7 @@ router.get('/crm/v1/email-campaigns/:id/stats',...guard,async(req,res)=>{
     await ensureEmailTrackingSchema();
     const campaign=(await q('SELECT * FROM crm_email_campaigns WHERE id=$1',[req.params.id])).rows[0];
     if(!campaign)return res.status(404).json({error:'Campaign not found'});
-    const rows=(await q(`SELECT m.id,m.submission_id,m.to_email,m.status,m.created_at,m.accepted_at,m.delivered_at,m.opened_at,m.clicked_at,m.replied_at,m.unsubscribed_at,m.complained_at,m.bounced_at,m.failed_at,m.skipped_at,m.click_url,m.last_event_at,m.delivery_evidence,
+    const rows=(await q(`SELECT m.id,m.submission_id,m.to_email,m.status,m.created_at,m.accepted_at,m.delivered_at,m.opened_at,m.clicked_at,m.replied_at,m.unsubscribed_at,m.complained_at,m.bounced_at,m.failed_at,m.skipped_at,m.click_url,m.last_event_at,m.delivery_evidence,m.delivery_source,
       concat_ws(' ',l.first_name,l.last_name) name
       FROM crm_email_messages m LEFT JOIN crm_website_leads l ON l.submission_id=m.submission_id
       WHERE m.campaign_id=$1 ORDER BY COALESCE(m.last_event_at,m.created_at) DESC,m.id DESC`,[req.params.id])).rows;
@@ -241,6 +247,7 @@ router.post('/crm/v1/email-campaigns/:id/delivery-import',...guard,async(req,res
         SELECT * FROM jsonb_to_recordset($2::jsonb) AS e("messageId" text,recipient text,evidence text,"eventAt" timestamptz)
       ) UPDATE crm_email_messages m
         SET delivered_at=LEAST(m.delivered_at,e."eventAt"),
+          delivery_source=COALESCE(m.delivery_source,'workspace_csv'),
           delivery_evidence=CASE WHEN m.delivery_evidence='gmail_mailbox' THEN m.delivery_evidence ELSE e.evidence END
         FROM evidence e WHERE m.campaign_id=$1 AND m.accepted_at IS NOT NULL
           AND trim(BOTH '<>' FROM m.gmail_message_id_header)=e."messageId"

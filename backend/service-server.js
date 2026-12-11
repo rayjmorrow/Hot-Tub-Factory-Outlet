@@ -42,6 +42,7 @@ import crmHistoryRoutes from './crm-history-routes.js';
 import crmSchedulingRoutes,{runCrmScheduledMessages} from './crm-scheduling-routes.js';
 import crmEmailInboundRoutes from './crm-email-inbound-routes.js';
 import { engagementRouter } from './crm-gmail-engagement.js';
+import { deliverySyncMode,syncGoogleCampaignDelivery } from './crm-google-delivery.js';
 import { runEmailCampaigns } from './crm-email-campaigns.js';
 import {syncGmailReplies} from './crm-gmail-sync.js';
 import crmEmailTrackingRoutes,{ensureEmailTrackingSchema,ensureBrevoEmailTrackingWebhook} from './crm-email-tracking-routes.js';
@@ -167,6 +168,13 @@ app.get('/:asset',(req,res,next)=>{
 });
 app.use((req,res)=>res.status(404).send('Not found'));
 
+function refreshCampaignDelivery(){
+  if(deliverySyncMode()==='paused')return;
+  syncGoogleCampaignDelivery().then(result=>{
+    if(result.matched||deliverySyncMode()==='test')console.log('Workspace delivery sync:',result);
+  }).catch(error=>console.error('Workspace delivery sync error:',error.message));
+}
+
 try{
   await initServiceDb();
   await initServiceEvidence();
@@ -199,9 +207,11 @@ try{
   await promoteLatestStagedCustomers();
   app.listen(port,()=>{
     console.log(`HTFO service backend listening on ${port}`);
+    refreshCampaignDelivery();
     syncGmailReplies(Number(process.env.GMAIL_SYNC_DAYS||30),150).then(r=>console.log('Initial Gmail reply sync:',r)).catch(e=>console.error('Initial Gmail reply sync error:',e));
   });
   setInterval(()=>runFulfillmentAutomation().catch(e=>console.error('Fulfillment automation error:',e)),60*60*1000).unref();
+  setInterval(refreshCampaignDelivery,10*60*1000).unref();
   setInterval(()=>runEmailCampaigns().catch(e=>console.error('Gmail campaign worker error:',e)),5000).unref();
   setInterval(()=>runCrmScheduledMessages().catch(e=>console.error('CRM scheduled-message error:',e)),60*1000).unref();
   setInterval(()=>syncTwilioMessages(3,500).catch(e=>console.error('Twilio CRM sync error:',e)),60*1000).unref();
