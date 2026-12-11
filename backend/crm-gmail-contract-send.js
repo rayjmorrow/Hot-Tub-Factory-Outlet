@@ -55,7 +55,8 @@ export async function sendCrmEmailWithGmail({from,to,recipient,subject,message,r
   const accessToken=await gmailSendToken(sender);
   const recipientHeader=recipient?'"'+cleanHeader(recipient).replace(/"/g,'')+'" <'+destination+'>':destination;
   const subjectHeader=/[^\x20-\x7e]/.test(String(subject))?'=?UTF-8?B?'+Buffer.from(String(subject)).toString('base64')+'?=':cleanHeader(subject);
-  const mime=['From: '+sender,'To: '+recipientHeader,'Reply-To: '+reply,'Subject: '+subjectHeader,
+  const messageIdHeader='<'+crypto.randomUUID()+'@'+sender.split('@')[1]+'>';
+  const mime=['From: '+sender,'To: '+recipientHeader,'Reply-To: '+reply,'Subject: '+subjectHeader,'Message-ID: '+messageIdHeader,
     'MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',
     Buffer.from(String(message||'')).toString('base64'),''].join('\r\n');
   const response=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{
@@ -64,5 +65,5 @@ export async function sendCrmEmailWithGmail({from,to,recipient,subject,message,r
   });
   const result=await response.json().catch(()=>({}));
   if(!response.ok||!result.id)throw Error('Gmail CRM delivery failed: '+String(result.error?.message||response.status));
-  return {messageId:result.id,from:sender};
+  return {messageId:result.id,from:sender,threadId:result.threadId||null,messageIdHeader};
 }
