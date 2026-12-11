@@ -34,11 +34,17 @@ export function gmailDeliveryEvents(activity) {
     if (!messageId || !Number.isFinite(when.getTime()) || event.success === false) continue;
     const replyCode = number(message.connection_info?.smtp_reply_code);
     const actor = email(activity.actor?.email);
+    const flattened = String(message.flattened_destinations||'').split(',').map(entry=>{
+      const [service,selector,address]=entry.split(':');
+      return {service,selector,address};
+    }).filter(destination=>email(destination.address));
     const destinations = Array.isArray(message.destination) ? message.destination :
-      message.destination ? [message.destination] : [];
-    if ([7, 9, 15, 31].includes(eventType) && actor &&
-        (destinations.some(target=>email(target.address)===actor) ||
-          (!destinations.length && email(message.source?.address) && email(message.source?.address)!==actor))) {
+      message.destination && typeof message.destination==='object' ? [message.destination] : flattened;
+    const receivedInMailbox = eventType===2 && action===3;
+    const mailboxActivity = action===71 && [7,9,15,31].includes(eventType);
+    if ((receivedInMailbox || mailboxActivity) && actor) {
+      // Google identifies the mailbox owner as the actor on recipient-side events.
+      // The caller still requires this exact address and the original Message-ID.
       hits.push({messageId,recipient:actor,evidence:'gmail_mailbox',eventAt:when.toISOString()});
     }
     for (const destination of destinations) {
@@ -119,18 +125,8 @@ export async function syncGoogleCampaignDelivery() {
           const m=p.message_info||{};
           if(testIds.has(normalizeMessageId(m.rfc2822_message_id))){
             const destinations=Array.isArray(m.destination)?m.destination:m.destination?[m.destination]:[];
-            const paths=[];
-            const addresses=new Set(rows.map(r=>email(r.to_email)));
-            function visit(value,path){
-              if(typeof value==='string' && addresses.has(email(value)))paths.push(path);
-              else if(Array.isArray(value))for(const child of value)visit(child,path+'[]'+(child?.name?'('+child.name+')':''));
-              else if(value&&typeof value==='object')for(const [k,v] of Object.entries(value))visit(v,path+'.'+k);
-            }
-            visit(item.actor,'actor');
-            visit(event.parameters,'parameters');
-            visit(event.sensitiveParameters,'sensitiveParameters');
             testEvents.add(JSON.stringify([p.event_info?.mail_event_type,m.action_type,destinations.map(d=>d.service),
-              m.connection_info?.smtp_reply_code,Object.keys(m),paths]));
+              m.connection_info?.smtp_reply_code]));
           }
         }
         for (const event of gmailDeliveryEvents(item)) {
