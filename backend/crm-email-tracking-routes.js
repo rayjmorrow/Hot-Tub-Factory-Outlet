@@ -10,6 +10,7 @@ const jwtSecret=()=>{if(!process.env.SERVICE_JWT_SECRET)throw new Error('SERVICE
 function auth(req,res,next){try{const raw=(req.headers.authorization||'').replace(/^Bearer\s+/i,'');if(!raw)return res.status(401).json({error:'Login required'});req.user=jwt.verify(raw,jwtSecret());next()}catch{return res.status(401).json({error:'Session expired or invalid'})}}
 function role(req,res,next){if(!['admin','owner','manager','service_manager','sales'].includes(String(req.user?.role||'').toLowerCase()))return res.status(403).json({error:'CRM access required'});next()}
 const guard=[auth,role];
+const coverage={bulkSendingPaused:true,provider:'gmail',deliveryConfirmation:'unavailable',openTracking:'not enabled',clickTracking:'not enabled',note:'Gmail acceptance is not delivery. Missing engagement data is unknown, not zero.'};
 const hookSecret=()=>key()?createHash('sha256').update('htfo-brevo-events:'+key()).digest('hex'):'';
 const mapEvent=e=>({
   request:'accepted',sent:'accepted',delivered:'delivered',
@@ -28,7 +29,9 @@ export async function ensureEmailTrackingSchema(){
     created_by TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
-  await q(`ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS campaign_id TEXT;
+  await q(`ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS gmail_thread_id TEXT;
+    ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS gmail_message_id_header TEXT;
+    ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS campaign_id TEXT;
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMPTZ;
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ;
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS opened_at TIMESTAMPTZ;
@@ -112,7 +115,7 @@ router.get('/crm/v1/email-campaigns',...guard,async(req,res)=>{
       count(*) FILTER(WHERE m.skipped_at IS NOT NULL)::int skipped
       FROM crm_email_campaigns c LEFT JOIN crm_email_messages m ON m.campaign_id=c.id
       GROUP BY c.id,c.subject,c.created_by,c.created_at ORDER BY c.created_at DESC LIMIT 100`)).rows;
-    res.json({campaigns:rows,tracking:{bulkSendingPaused:true,legacyGmailDeliveryAndEngagement:'unavailable',note:'Accepted is not delivered. Historical Gmail opens and clicks were not tracked; zero recorded events does not establish zero engagement.'}});
+    res.json({campaigns:rows,tracking:coverage});
   }catch(e){res.status(500).json({error:e.message})}
 });
 
@@ -132,7 +135,7 @@ router.get('/crm/v1/email-campaigns/:id/stats',...guard,async(req,res)=>{
       delivered:n(r=>r.delivered_at),opened:n(r=>r.opened_at),clicked:n(r=>r.clicked_at),replied:n(r=>r.replied_at),
       unsubscribed:n(r=>r.unsubscribed_at),complained:n(r=>r.complained_at),bounced:n(r=>r.bounced_at),failed:n(r=>r.failed_at),skipped:n(r=>r.skipped_at)
     };
-    res.json({campaign,stats,recipients:rows,tracking:{bulkSendingPaused:true,legacyGmailDeliveryAndEngagement:'unavailable',note:'Accepted is not delivered. Historical Gmail opens and clicks were not tracked; zero recorded events does not establish zero engagement.'}});
+    res.json({campaign,stats,recipients:rows,tracking:coverage});
   }catch(e){res.status(500).json({error:e.message})}
 });
 
