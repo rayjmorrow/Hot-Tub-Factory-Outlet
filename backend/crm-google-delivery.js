@@ -102,6 +102,8 @@ export async function syncGoogleCampaignDelivery() {
     const matched = new Map();
     const testIds = new Set(mode==='test' ? rows.map(row=>normalizeMessageId(row.gmail_message_id_header)) : []);
     const testEvents = new Set();
+    const shapes = new Set();
+    let activities=0, rawIdMatches=0;
     let pages = 0;
     do {
       const response = await fetch(eventsUrl+'?'+query, {
@@ -112,7 +114,16 @@ export async function syncGoogleCampaignDelivery() {
         const reason = data?.error?.errors?.[0]?.reason || 'request_failed';
         throw Error('Google Gmail audit reports returned '+response.status+' ('+reason+')');
       }
+      activities+=(data.items||[]).length;
       for (const item of data.items || []) {
+        if(testIds.size){
+          if([...testIds].some(id=>JSON.stringify(item).includes(id)))rawIdMatches++;
+          for(const e of item.events||[]){
+            const names=(e.parameters||[]).map(p=>p.name+':'+Object.keys(p).filter(k=>k!=='name').join(','));
+            const fields=(e.parameters||[]).filter(p=>p.msgValue).flatMap(p=>(p.msgValue.parameter||p.msgValue.parameters||[]).map(x=>p.name+'.'+x.name));
+            if(shapes.size<8)shapes.add(JSON.stringify([e.name,names,fields]));
+          }
+        }
         if (testIds.size) for (const event of item.events || []) {
           const p=parameters(event.parameters);
           const m=p.message_info||{};
@@ -143,7 +154,7 @@ export async function syncGoogleCampaignDelivery() {
       delivery_source='workspace_api'
       FROM jsonb_to_recordset($1::jsonb) AS e(id bigint,evidence text,"eventAt" timestamptz)
       WHERE m.id=e.id`,[JSON.stringify([...matched.values()])]);
-    return { candidates:rows.length,matched:matched.size,pages,...(testIds.size?{testEvents:[...testEvents]}:{}) };
+    return { candidates:rows.length,matched:matched.size,pages,...(testIds.size?{activities,rawIdMatches,shapes:[...shapes],testEvents:[...testEvents]}:{}) };
   } finally {
     running=false;
   }
