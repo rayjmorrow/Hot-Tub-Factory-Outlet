@@ -416,7 +416,7 @@ $('#previewCampaign').onclick=async()=>{
       campaignRequestId=p.request_id;
       $('#campaignTrackingTestLabel').hidden=!p.trackingTestAllowed;
       $('#sendCampaign').disabled=!campaignReady.length||!p.sendAllowed;
-      $('#campaignStatus').textContent=p.sendAllowed?`${p.sendable} ready by email`:p.mode==='test'?'Controlled testing is limited to allowlisted recipients and managers.':'Bulk email is paused.';
+      $('#campaignStatus').textContent=p.sendAllowed?`${p.sendable} ready by email${p.engagementMode==='enabled'?' · Campaign tracking enabled':''}`:p.mode==='test'?'Controlled testing is limited to allowlisted recipients and managers.':'Bulk email is paused.';
       $('#campaignPreview').innerHTML=p.recipients.map(r=>`<div class="event ${r.sendable?'sms-out':'note'}"><div class="when">${esc(r.name||r.email||'No email')} · ${r.sendable?'Ready':'No email'}</div><b>${esc(r.subject)}</b><pre>${esc(r.body)}</pre></div>`).join('')||'<div class="empty">No recipients.</div>';
     }
   }catch(e){$('#campaignStatus').textContent=e.message}
