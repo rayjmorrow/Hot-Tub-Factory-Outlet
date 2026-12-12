@@ -40,10 +40,19 @@
  const discard=()=>!busy&&(!dirty||confirm('Discard unsaved changes?'));
  const saunaModels={
   MAAX:['SR1 · 112001 · 1 person','SR2 · 112002 · 2 people','SL2 · 112014 · 2 people','SL3 · 112003 · 3 people','SL4 · 112004 · 4 people','SX2 · 112015 · Outdoor · 2 people','SX4 · 112016 · Outdoor · 4 people','SX6 · 112017 · Outdoor · 6 people'],
-  'Cal Saunas':[...[2,3,4].map(n=>'Solara-'+n+' · Indoor · '+n+' people'),'Solara-Outdoor · Outdoor · 3 people']
+  'Cal Saunas':[...[2,3,4].map(n=>'Solara-'+n+' · Indoor · '+n+' people'),'Solara-Outdoor · Outdoor · 3 people','Cal Aura Red Light Therapy · Accessory','Hemlock Floor Mat · Accessory','Hemlock Backrest · Accessory']
  };
  // Customer-facing dollar amounts only. Never publish dealer costs here.
- const saunaRetail=new Map();
+ // PittsburghSauna.com/cal-saunas/ retail snapshot, 2026-12-12.
+ const saunaRetail=new Map([
+  ['Cal Saunas|Solara-2',{msrp:5099,sale:3495}],
+  ['Cal Saunas|Solara-3',{msrp:5799,sale:3795}],
+  ['Cal Saunas|Solara-4',{msrp:6149,sale:4095}],
+  ['Cal Saunas|Solara-Outdoor',{msrp:6799,sale:3990}],
+  ['Cal Saunas|Cal Aura Red Light Therapy',{msrp:1849,sale:1094}],
+  ['Cal Saunas|Hemlock Floor Mat',{msrp:294,sale:174}],
+  ['Cal Saunas|Hemlock Backrest',{msrp:139,sale:84}]
+ ]);
  function saunaPicker(brand,model,list,price){
   const custom='__manual__';
   const select=(input,label)=>{
