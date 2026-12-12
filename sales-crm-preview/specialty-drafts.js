@@ -39,9 +39,11 @@
  let row,kind,dirty=false,busy=false;
  const discard=()=>!busy&&(!dirty||confirm('Discard unsaved changes?'));
  const saunaModels={
-  MAAX:['SaunaWellness PRO 5 · Indoor · 1 person','SaunaWellness PRO 5 · Indoor · 2 people','SaunaWellness PRO 10 · Indoor · 3 people','SaunaWellness PRO 10 · Indoor · 4 people',...[2,4,6].map(n=>'SX Series · Outdoor · '+n+' people')],
+  MAAX:['SR1 · 112001 · 1 person','SR2 · 112002 · 2 people','SL2 · 112014 · 2 people','SL3 · 112003 · 3 people','SL4 · 112004 · 4 people','SX2 · 112015 · Outdoor · 2 people','SX4 · 112016 · Outdoor · 4 people','SX6 · 112017 · Outdoor · 6 people'],
   'Cal Saunas':[...[2,3,4].map(n=>'Solara-'+n+' · Indoor · '+n+' people'),'Solara-Outdoor · Outdoor · 3 people']
  };
+ // Customer-facing dollar amounts only. Never publish dealer costs here.
+ const saunaRetail=new Map();
  function saunaPicker(brand,model,list,price){
   const custom='__manual__';
   const select=(input,label)=>{
@@ -68,7 +70,16 @@
    models.value=!model.value?'':options.includes(model.value)?model.value:custom;
    manual(model,other||models.value===custom);
   }
-  function resetPrices(){list.value=price.value='';change()}
+  const note=document.createElement('small');
+  price.parentElement.append(note);
+  function resetPrices(){
+   const key=brand.value+'|'+model.value.split(' · ')[0];
+   const retail=saunaRetail.get(key);
+   list.value=retail?.msrp??'';
+   price.value=retail?.sale??'';
+   note.textContent=model.value&&!retail?'Enter verified retail prices manually.':'';
+   change();
+  }
   brands.onchange=()=>{
    brand.value=brands.value===custom?'':brands.value;
    model.value='';
