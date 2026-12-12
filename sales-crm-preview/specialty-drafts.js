@@ -6,7 +6,7 @@
  #specialty{border:0;border-radius:16px;width:min(960px,94vw);max-height:92dvh;color:#113451;padding:22px;box-sizing:border-box}
  #specialty::backdrop{background:#08264299}
  #specialty .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:10px;margin:10px 0}
- #specialty label{font-size:13px;font-weight:600;display:block}
+ #specialty .fields label{min-width:0} #specialty label{font-size:13px;font-weight:600;display:block}
  #specialty :is(input,select,textarea){box-sizing:border-box;width:100%;padding:9px;border:1px solid #aac3d4;border-radius:6px;font:inherit;background:white;color:#123}
  #specialty input[type=checkbox]{width:auto}
  #specialty article{padding:12px;background:#eef6fb;margin-bottom:10px;border-radius:10px}
@@ -38,6 +38,48 @@
  const money=n=>(n/100).toLocaleString('en-US',{style:'currency',currency:'USD'}),cents=v=>Math.round(Number(v)*100);
  let row,kind,dirty=false,busy=false;
  const discard=()=>!busy&&(!dirty||confirm('Discard unsaved changes?'));
+ const saunaModels={
+  MAAX:['SaunaWellness PRO 5 · Indoor · 1 person','SaunaWellness PRO 5 · Indoor · 2 people','SaunaWellness PRO 10 · Indoor · 3 people','SaunaWellness PRO 10 · Indoor · 4 people',...[2,4,6].map(n=>'SX Series · Outdoor · '+n+' people')],
+  'Cal Saunas':[...[2,3,4].map(n=>'Solara-'+n+' · Indoor · '+n+' people'),'Solara-Outdoor · Outdoor · 3 people']
+ };
+ function saunaPicker(brand,model,list,price){
+  const custom='__manual__';
+  const select=(input,label)=>{
+   const box=document.createElement('select');
+   box.required=true;
+   box.setAttribute('aria-label',label);
+   input.before(box);
+   return box;
+  };
+  const brands=select(brand,'Sauna brand'),models=select(model,'Sauna model');
+  brand.removeAttribute('list');
+  brand.placeholder='Enter brand or service';
+  model.placeholder='Enter model, SKU or description';
+  const manual=(input,show)=>{input.hidden=input.disabled=!show;input.required=show};
+  brands.replaceChildren(new Option('Choose brand',''),...Object.keys(saunaModels).map(v=>new Option(v,v)),new Option('Other / service',custom));
+  brands.value=!brand.value?'':Object.hasOwn(saunaModels,brand.value)?brand.value:custom;
+  function sync(){
+   const other=brands.value===custom;
+   manual(brand,other);
+   const options=saunaModels[brands.value]||[];
+   models.replaceChildren(new Option(brands.value?'Choose model':'Choose brand first',''),...options.map(v=>new Option(v,v)),new Option('Other / accessory',custom));
+   models.hidden=other;
+   models.disabled=other||!brands.value;
+   models.value=!model.value?'':options.includes(model.value)?model.value:custom;
+   manual(model,other||models.value===custom);
+  }
+  function resetPrices(){list.value=price.value='';change()}
+  brands.onchange=()=>{
+   brand.value=brands.value===custom?'':brands.value;
+   model.value='';
+   sync();resetPrices();
+  };
+  models.onchange=()=>{
+   model.value=models.value===custom?'':models.value;
+   manual(model,models.value===custom);resetPrices();
+  };
+  sync();
+ }
  function add(x={}){
   if(lines.children.length>=40)return alert('Maximum 40 items');
   const el=document.createElement('article');
@@ -47,6 +89,7 @@
   <label><input type="checkbox"> Taxable</label></div><strong></strong> <button type="button" class="btn secondary">Remove</button>`;
   const [brand,model,qty,list,price,taxable]=el.querySelectorAll('input');
   brand.value=x.brand??'';model.value=x.model??'';qty.value=x.qty??1;list.value=x.list?x.list/100:'';price.value=x.price==null?'':x.price/100;taxable.checked=x.taxable??true;
+  if(kind==='Sauna')saunaPicker(brand,model,list,price);
   el.read=()=>({brand:brand.value,model:model.value,qty:Number(qty.value),price:cents(price.value),list:cents(list.value),taxable:taxable.checked});
   el.querySelector('button').onclick=()=>{if(lines.children.length===1)return alert('Keep at least one item');el.remove();change()};
   lines.append(el);
