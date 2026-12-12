@@ -913,4 +913,59 @@ router.use('/crm/v1',remoteSigningCompletion({q,ensureExecutedContracts,validate
 router.post('/crm/v1/sales-drafts/:id/payment-link',(req,res,next)=>{if(process.env.AUTHNET_PAYMENT_LINKS_ENABLED!=='true')return res.status(503).json({error:'Secure payment requests require verified merchant setup and an end-to-end test'});next()});
 router.use('/crm/v1',authorizePaymentLinks({q,guard,salesIdentity,ensureSalesDrafts,validateSalesDraft,email,sms,opted}));
 router.use('/crm/v1',authorizePaymentWebhook({q,validateSalesDraft}));
+
+// Separate kitchen and sauna drafts never enter spa reservations or execution.
+function specialtyDraft(raw){
+ const clean=(v,n=300)=>{
+  if(typeof v!=='string'||v.length>n)throw Error('Check text field length');
+  return v.trim();
+ };
+ const number=(v,max=100000000)=>{
+  if(!Number.isSafeInteger(v)||v<0||v>max)throw Error('Invalid amount or quantity');
+  return v;
+ };
+ const fields=['name','phone','email','address','store','seller','fulfillment','scope','details'];
+ const d={kind:raw.kind};
+ if(!['Outdoor kitchen','Sauna'].includes(d.kind))throw Error('Choose category');
+ for(const k of fields)d[k]=clean(raw[k],['scope','details'].includes(k)?2000:300);
+ if(!d.name||!['Monroeville','Wexford'].includes(d.store))throw Error('Enter customer and showroom');
+ if(!Array.isArray(raw.items)||!raw.items.length||raw.items.length>40)throw Error('Enter 1 to 40 items');
+ d.items=raw.items.map(x=>{
+  const brand=clean(x.brand),model=clean(x.model),qty=number(x.qty,100),price=number(x.price),list=number(x.list);
+  if(!brand||!model||!qty||typeof x.taxable!=='boolean')throw Error('Check item details');
+  return {brand,model,qty,price,list,taxable:x.taxable};
+ });
+ d.rate=number(raw.rate,1500);
+ d.subtotal=d.items.reduce((a,x)=>a+x.qty*x.price,0);
+ d.tax=Math.round(d.items.reduce((a,x)=>a+(x.taxable?x.qty*x.price:0),0)*d.rate/10000);
+ d.total=d.subtotal+d.tax;
+ return d;
+}
+const specialtyPath='/crm/v1/specialty-drafts';
+router.use(specialtyPath,...guard,salesIdentity,async(req,res,next)=>{
+ try{
+  await q(`CREATE TABLE IF NOT EXISTS crm_specialty_drafts(
+    id BIGSERIAL PRIMARY KEY,staff_id BIGINT NOT NULL,document JSONB NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+  res.set('Cache-Control','no-store');
+  res.locals.specialty=[req.user.sub,['owner','admin'].includes(req.user.role)];
+  next();
+ }catch{res.status(500).json({error:'Draft storage unavailable'})}
+});
+router.get(specialtyPath,async(req,res)=>{
+ try{res.json((await q('SELECT id,version,document FROM crm_specialty_drafts WHERE staff_id=$1 OR $2::boolean ORDER BY updated_at DESC LIMIT 150',res.locals.specialty)).rows)}
+ catch{res.status(500).json({error:'Cannot load drafts'})}
+});
+router.post(specialtyPath,async(req,res)=>{
+ let d;
+ try{d=specialtyDraft(req.body.document)}catch(e){return res.status(400).json({error:e.message})}
+ const [uid,admin]=res.locals.specialty;
+ try{
+ const result=req.body.id==null?
+ await q('INSERT INTO crm_specialty_drafts(staff_id,document) VALUES ($1,$2) RETURNING id,version,document',[uid,JSON.stringify(d)]):
+ await q('UPDATE crm_specialty_drafts SET document=$3,version=version+1,updated_at=now() WHERE id=$4 AND version=$5 AND (staff_id=$1 OR $2::boolean) RETURNING id,version,document',[uid,admin,JSON.stringify(d),req.body.id,req.body.version]);
+ if(!result.rows.length)return res.status(409).json({error:'Draft changed or unavailable. Reopen before editing.'});
+ res.json(result.rows[0]);
+ }catch{res.status(500).json({error:'Draft could not be saved'})}
+});
 export default router;
