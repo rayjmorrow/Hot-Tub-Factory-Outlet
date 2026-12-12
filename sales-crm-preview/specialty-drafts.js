@@ -29,7 +29,7 @@
  <button type="button" class="btn secondary" id="addSpecial">+ Add item</button>
  <datalist id="specialBrands"></datalist>
  <div class="fields"><label>Tax rate (%)<input type="number" name="rate" value="7" step=".01" min="0" max="15" required></label>
- <label>Fulfillment<select name="fulfillment"><option>To be confirmed</option><option>Pickup</option><option>Delivery</option><option>Delivery and assembly</option></select></label></div>
+ <label>Fulfillment<select name="fulfillment"><option>To be confirmed</option><option>Pickup</option><option>Delivery</option><option>Delivery and assembly</option></select></label><label id="freightField" hidden>Freight ($)<input type="number" name="freight" min="0" max="1000000" step=".01" value="0" inputmode="decimal"><small>Leave at $0 for local delivery. Enter the quoted amount for drop shipping.</small></label></div>
  <label><span id="prompts"></span><textarea rows="3" name="details" maxlength="2000"></textarea></label>
  <label>Included work, exclusions and customer responsibilities<textarea rows="3" name="scope" maxlength="2000"></textarea></label>
  <output></output>
@@ -98,8 +98,10 @@
   const d=Object.fromEntries(new FormData(form));d.kind=kind;d.rate=cents(d.rate);
   let subtotal=0,base=0;
   d.items=Array.from(lines.children,el=>{const x=el.read(),amount=x.qty*x.price;subtotal+=amount;if(x.taxable)base+=amount;el.querySelector('strong').textContent=money(amount);return x});
-  const tax=Math.round(base*d.rate/10000);
-  Q('output').textContent='Subtotal '+money(subtotal)+'   •   Tax '+money(tax)+'   •   Total '+money(subtotal+tax);
+  const freight=kind==='Sauna'?cents(d.freight||0):0;
+  if(kind==='Sauna')d.freight=freight;
+  const tax=Math.round((base+(d.items.some(x=>x.taxable)?freight:0))*d.rate/10000);
+  Q('output').textContent='Subtotal '+money(subtotal)+(kind==='Sauna'?'   •   Freight '+money(freight):'')+'   •   Tax '+money(tax)+'   •   Total '+money(subtotal+freight+tax);
   return d;
  }
  function change(){dirty=true;status.textContent='Unsaved changes';read()}
@@ -112,6 +114,13 @@
   Q('#specialBrands').replaceChildren(...(sauna?['MAAX']:['Cal Flame','Primo']).map(x=>new Option(x,x)));
   Q('#prompts').textContent=sauna?'Indoor / outdoor, dimensions, capacity, wood, heater, controls and electrical needs':'Island layout, finish, countertop, grill size, fuel type, cutouts and appliance options';
   for(const el of form.elements)if(el.name)el.value=d?(el.name==='rate'?d.rate/100:d[el.name]):el.name==='seller'?(user.name||user.username):el.defaultValue??el.value;
+  Q('#freightField').hidden=!sauna;
+  form.elements.freight.disabled=!sauna;
+  form.elements.freight.value=((d?.freight??0)/100).toFixed(2);
+  const fulfillment=form.elements.fulfillment;
+  fulfillment.querySelector('[value="Drop ship"]')?.remove();
+  if(sauna)fulfillment.add(new Option('Drop ship','Drop ship'));
+  fulfillment.value=d?.fulfillment??'To be confirmed';
   (d?.items||[{}]).forEach(add);status.textContent='';read();root.scrollTop=0;
  }
  chooser.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>openDraft(i?'Sauna':'Outdoor kitchen'));
