@@ -1,0 +1,91 @@
+(()=>{
+ const root=document.createElement('dialog'),path='/crm/v1/specialty-drafts';
+ root.id='specialty';
+ document.body.append(root);
+ root.innerHTML=`<style>
+ #specialty{border:0;border-radius:16px;width:min(960px,94vw);max-height:92dvh;color:#113451;padding:22px;box-sizing:border-box}
+ #specialty::backdrop{background:#08264299}
+ #specialty .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:10px;margin:10px 0}
+ #specialty label{font-size:13px;font-weight:600;display:block}
+ #specialty :is(input,select,textarea){box-sizing:border-box;width:100%;padding:9px;border:1px solid #aac3d4;border-radius:6px;font:inherit;background:white;color:#123}
+ #specialty input[type=checkbox]{width:auto}
+ #specialty article{padding:12px;background:#eef6fb;margin-bottom:10px;border-radius:10px}
+ #specialty output{display:block;padding:15px;background:#092d50;color:white;border-radius:8px;margin:12px 0}
+ #specialty [hidden]{display:none!important}
+ #specialty footer{position:sticky;bottom:0;background:white;padding:10px 0}
+ </style>
+ <button type="button" class="btn secondary" style="float:right" id="closeSpecial">Close</button>
+ <h2>Outdoor kitchens & saunas</h2>
+ <p>Draft only · Signing and payments are unavailable here.</p>
+ <div id="chooser"><button class="btn primary">+ Outdoor kitchen</button> <button class="btn primary">+ Sauna</button>
+ <h3>Recent drafts</h3><div id="recent"></div></div>
+ <form hidden><h3></h3>
+ <div class="fields">
+ <label>Customer name<input name="name" required></label><label>Mobile<input name="phone" type="tel"></label>
+ <label>Email<input type="email" name="email"></label><label>Site address<input name="address"></label>
+ <label>Showroom<select name="store" required><option value="">Choose showroom</option><option>Monroeville</option><option>Wexford</option></select></label>
+ <label>Salesperson<input name="seller"></label></div>
+ <h3>Products & services</h3><div id="lines"></div>
+ <button type="button" class="btn secondary" id="addSpecial">+ Add item</button>
+ <datalist id="specialBrands"></datalist>
+ <div class="fields"><label>Tax rate (%)<input type="number" name="rate" value="7" step=".01" min="0" max="15" required></label>
+ <label>Fulfillment<select name="fulfillment"><option>To be confirmed</option><option>Pickup</option><option>Delivery</option><option>Delivery and assembly</option></select></label></div>
+ <label><span id="prompts"></span><textarea rows="3" name="details" maxlength="2000"></textarea></label>
+ <label>Included work, exclusions and customer responsibilities<textarea rows="3" name="scope" maxlength="2000"></textarea></label>
+ <output></output>
+ <footer><button type="submit" class="btn primary">Save draft</button> <button type="button" class="btn secondary" id="backSpecial">All drafts</button> <span role="status"></span></footer></form>`;
+ const Q=s=>root.querySelector(s),form=Q('form'),lines=Q('#lines'),chooser=Q('#chooser'),status=Q('[role=status]');
+ const money=n=>(n/100).toLocaleString('en-US',{style:'currency',currency:'USD'}),cents=v=>Math.round(Number(v)*100);
+ let row,kind,dirty=false,busy=false;
+ const discard=()=>!busy&&(!dirty||confirm('Discard unsaved changes?'));
+ function add(x={}){
+  if(lines.children.length>=40)return alert('Maximum 40 items');
+  const el=document.createElement('article');
+  el.innerHTML=`<div class="fields"><label>Brand / service<input list="specialBrands" required></label><label>Model, SKU or description<input required></label>
+  <label>Quantity<input type="number" min="1" max="100" required></label><label>MSRP each ($)<input type="number" step=".01" min="0" max="1000000"></label>
+  <label>Selling price each ($)<input type="number" step=".01" min="0" max="1000000" required></label>
+  <label><input type="checkbox"> Taxable</label></div><strong></strong> <button type="button" class="btn secondary">Remove</button>`;
+  const [brand,model,qty,list,price,taxable]=el.querySelectorAll('input');
+  brand.value=x.brand??'';model.value=x.model??'';qty.value=x.qty??1;list.value=x.list?x.list/100:'';price.value=x.price==null?'':x.price/100;taxable.checked=x.taxable??true;
+  el.read=()=>({brand:brand.value,model:model.value,qty:Number(qty.value),price:cents(price.value),list:cents(list.value),taxable:taxable.checked});
+  el.querySelector('button').onclick=()=>{if(lines.children.length===1)return alert('Keep at least one item');el.remove();change()};
+  lines.append(el);
+ }
+ function read(){
+  const d=Object.fromEntries(new FormData(form));d.kind=kind;d.rate=cents(d.rate);
+  let subtotal=0,base=0;
+  d.items=Array.from(lines.children,el=>{const x=el.read(),amount=x.qty*x.price;subtotal+=amount;if(x.taxable)base+=amount;el.querySelector('strong').textContent=money(amount);return x});
+  const tax=Math.round(base*d.rate/10000);
+  Q('output').textContent='Subtotal '+money(subtotal)+'   •   Tax '+money(tax)+'   •   Total '+money(subtotal+tax);
+  return d;
+ }
+ function change(){dirty=true;status.textContent='Unsaved changes';read()}
+ form.oninput=change;
+ Q('#addSpecial').onclick=()=>{add();change()};
+ function openDraft(category,r=null){
+  row=r;kind=category;dirty=false;form.reset();lines.replaceChildren();chooser.hidden=true;form.hidden=false;
+  const sauna=kind==='Sauna',d=r?.document;
+  Q('form h3').textContent=kind+' draft'+(r?' #'+r.id:'');
+  Q('#specialBrands').replaceChildren(...(sauna?['MAAX']:['Cal Flame','Primo']).map(x=>new Option(x,x)));
+  Q('#prompts').textContent=sauna?'Indoor / outdoor, dimensions, capacity, wood, heater, controls and electrical needs':'Island layout, finish, countertop, grill size, fuel type, cutouts and appliance options';
+  for(const el of form.elements)if(el.name)el.value=d?(el.name==='rate'?d.rate/100:d[el.name]):el.name==='seller'?(user.name||user.username):el.defaultValue??el.value;
+  (d?.items||[{}]).forEach(add);status.textContent='';read();root.scrollTop=0;
+ }
+ chooser.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>openDraft(i?'Sauna':'Outdoor kitchen'));
+ async function list(){
+  dirty=false;row=null;form.hidden=true;chooser.hidden=false;const dest=Q('#recent');dest.textContent='Loading…';
+  try{const rows=await api(path);dest.textContent=rows.length?'':'No drafts yet';
+   for(const r of rows){const b=document.createElement('button');b.className='btn secondary';b.style.display='block';b.style.marginBottom='8px';b.textContent='#'+r.id+' · '+r.document.kind+' · '+r.document.name+' · '+money(r.document.total);b.onclick=()=>openDraft(r.document.kind,r);dest.append(b)}
+  }catch(e){dest.textContent=e.message}
+ }
+ form.onsubmit=async e=>{
+  e.preventDefault();if(busy)return;
+  const document=read();busy=true;form.inert=true;status.textContent='Saving…';
+  try{row=await api(path,{method:'POST',body:JSON.stringify({document,id:row?.id,version:row?.version})});dirty=false;Q('form h3').textContent=kind+' draft #'+row.id;status.textContent='Saved #'+row.id+' · '+money(row.document.total)}
+  catch(e){status.textContent=e.message}finally{busy=false;form.inert=false}
+ };
+ Q('#backSpecial').onclick=()=>{if(discard())list()};
+ Q('#closeSpecial').onclick=()=>{if(discard())root.close()};
+ root.oncancel=e=>{if(!discard())e.preventDefault()};
+ document.getElementById('specialtyQuick').onclick=()=>{root.showModal();list()};
+})();
