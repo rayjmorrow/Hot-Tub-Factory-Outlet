@@ -937,8 +937,11 @@ function specialtyDraft(raw){
  });
  d.rate=number(raw.rate,1500);
  d.subtotal=d.items.reduce((a,x)=>a+x.qty*x.price,0);
- d.tax=Math.round(d.items.reduce((a,x)=>a+(x.taxable?x.qty*x.price:0),0)*d.rate/10000);
- d.total=d.subtotal+d.tax;
+ const freight=d.kind==='Sauna'?number(raw.freight??0):0;
+ if(d.kind==='Sauna')d.freight=freight;
+ const taxableFreight=d.items.some(x=>x.taxable)?freight:0;
+ d.tax=Math.round(d.items.reduce((a,x)=>a+(x.taxable?x.qty*x.price:0),taxableFreight)*d.rate/10000);
+ d.total=d.subtotal+freight+d.tax;
  return d;
 }
 const specialtyPath='/crm/v1/specialty-drafts';
