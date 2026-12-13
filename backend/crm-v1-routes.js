@@ -1,12 +1,11 @@
 import express from 'express';
-import {randomBytes,createHash} from 'node:crypto';
+import {randomBytes,createHash,randomUUID,timingSafeEqual} from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import PDFDocument from 'pdfkit';
 import {renderProfessionalSignedAgreement} from './crm-signed-pdf-layout.js';
 import {sendSignedPdfWithGmail,sendCrmEmailWithGmail,gmailContractConfigured,verifyGmailSendAccess} from './crm-gmail-contract-send.js';
 import {remoteAgreementRouter} from './crm-remote-agreement-routes.js';
 import {remoteSigningCompletion} from './crm-remote-sign-completion.js';
-import {authorizePaymentLinks} from './crm-authorize-checkout.js';
 import {authorizePaymentWebhook} from './crm-authorize-webhook.js';
 import { proposedSalesTermsReference } from './proposed-sales-terms-inhouse.js';
 import { q,transaction } from './service-db.js';
@@ -921,8 +920,6 @@ router.get('/crm/v1/conversation-threads/messages',...guard,async(req,res)=>{try
 router.use('/crm/v1',remoteAgreementRouter({q,guard,salesIdentity,ensureSalesDrafts,validateSalesDraft,signatureImage,staffEmail,email,sms,opted,signedPdf,ensureExecutedContracts,sendContractPdf}));
 
 router.use('/crm/v1',remoteSigningCompletion({q,ensureExecutedContracts,validateSalesDraft,signatureImage,signedPdf,sendContractPdf,ensure}));
-router.post('/crm/v1/sales-drafts/:id/payment-link',(req,res,next)=>{if(process.env.AUTHNET_PAYMENT_LINKS_ENABLED!=='true')return res.status(503).json({error:'Secure payment requests require verified merchant setup and an end-to-end test'});next()});
-router.use('/crm/v1',authorizePaymentLinks({q,guard,salesIdentity,ensureSalesDrafts,validateSalesDraft,email,sms,opted}));
 router.use('/crm/v1',authorizePaymentWebhook({q,validateSalesDraft}));
 
 // Separate kitchen and sauna drafts never enter spa reservations or execution.
@@ -984,10 +981,160 @@ router.post(specialtyPath,async(req,res)=>{
 });
 
 // Signed sales: append to the working ledger only. Never update the executed snapshot.
-router.get('/crm/v1/payment-request-status',...guard,salesIdentity,(_req,res)=>{
- const enabled=process.env.AUTHNET_PAYMENT_LINKS_ENABLED==='true'&&Boolean(process.env.AUTHNET_API_LOGIN_ID&&process.env.AUTHNET_TRANSACTION_KEY&&process.env.AUTHNET_SIGNATURE_KEY);
- res.set('Cache-Control','no-store').json({enabled});
+
+// Shared merchant. Card details stay on Authorize.Net. Only the store holds gateway credentials.
+let setupAgreementPayments;
+async function initAgreementPayments(){
+ return setupAgreementPayments??=q(`CREATE TABLE IF NOT EXISTS crm_store_payment_links(
+ invoice TEXT PRIMARY KEY, draft_id BIGINT NOT NULL REFERENCES crm_sales_drafts(id),actor BIGINT NOT NULL,
+ token_hash TEXT NOT NULL UNIQUE, amount INTEGER NOT NULL CHECK(amount>=100),draft_version INTEGER NOT NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), expires_at TIMESTAMPTZ NOT NULL DEFAULT NOW()+INTERVAL '7 days',
+ status TEXT NOT NULL DEFAULT 'pending', opened_at TIMESTAMPTZ, transaction_id TEXT UNIQUE, paid_at TIMESTAMPTZ)`).catch(e=>{setupAgreementPayments=null;throw e});
+}
+async function storePayment(body){
+ const secret=process.env.FULFILLMENT_WEBHOOK_SECRET;
+ if(!secret)throw Error('Store connection unavailable');
+ const response=await fetch('https://hot-tub-factory-outlet.onrender.com/internal/agreement-payments',{
+  method:'POST',redirect:'error',headers:{'Content-Type':'application/json','x-htfo-fulfillment-secret':secret},
+  body:JSON.stringify(body),signal:AbortSignal.timeout(55000)});
+ if(!response.ok)throw Error('Store response '+response.status);
+ return response.json();
+}
+let readyUntil=0,checkingStore;
+async function checkStore(){
+ if(Date.now()<readyUntil)return true;
+ if(!checkingStore)checkingStore=(async()=>{
+  try{
+   await initAgreementPayments();await ensureLedger();
+   const r=await storePayment({op:'ready'});
+   if(!r.ready)throw Error('not ready');
+   readyUntil=Date.now()+600000;
+   console.log('Agreement checkout verified: store form and reporting ready');
+   return true;
+  }catch(e){console.warn('Agreement checkout unavailable',/^Store response \d+$/.test(e.message)?e.message:'connection or setup');return false}
+  finally{checkingStore=null}
+ })();
+ return checkingStore;
+}
+router.get('/crm/v1/payment-request-status',...guard,salesIdentity,async(_req,res)=>res.set('Cache-Control','no-store').json({enabled:await checkStore()}));
+const agreementDigest=s=>createHash('sha256').update(s).digest('hex');
+const activeForm=async(run,id)=>(await run("SELECT invoice FROM crm_store_payment_links WHERE draft_id=$1 AND status='opened' AND opened_at>NOW()-INTERVAL '30 minutes'",[id])).rowCount>0;
+router.post('/crm/v1/sales-drafts/:id/payment-link',...guard,salesIdentity,ledgerHandler(async(req,res)=>{
+ if(!await checkStore())ledgerError('Store checkout is unavailable. No payment request sent.');
+ const {channel,amount_cents:amount,destination,version}=req.body;
+ if(!['email','sms'].includes(channel)||!Number.isSafeInteger(amount)||amount<100||amount>100000000)ledgerError('Choose email or text and enter at least $1.');
+ const token=randomBytes(32).toString('hex'),invoice='SA'+randomBytes(9).toString('hex');
+ const row=await transaction(async run=>{
+  const d=await signedAccount(run,req,true);
+  const doc=d.document;
+  if(d.version!==version)ledgerError('Refresh payments before sending.');
+  if(!destination||destination!==(channel==='email'?doc.customer.email:doc.customer.phone))ledgerError('Verify the saved customer destination.');
+  if(amount>doc.totals.balance||doc.payments.length>=40)ledgerError('Check the outstanding balance and payment history.');
+  if(await activeForm(run,d.id))ledgerError('A card checkout is in progress. Refresh payments before requesting again.');
+  await run("UPDATE crm_store_payment_links SET status='replaced' WHERE draft_id=$1 AND status IN ('pending','opened')",[d.id]);
+  await run('INSERT INTO crm_store_payment_links(invoice,draft_id,actor,token_hash,amount,draft_version) VALUES($1,$2,$3,$4,$5,$6)',[invoice,d.id,req.user.sub,agreementDigest(token),amount,d.version]);
+  return d;
+ });
+ const body='Hot Tub Factory Outlet: Pay '+receiptMoney(amount)+' toward signed agreement #'+row.id+' through Authorize.Net. This private link expires in 7 days. https://htfo-service-operations.onrender.com/api/service/crm/v1/secure-payment#'+token;
+ try{
+  if(channel==='sms'){
+   if(await opted(destination))ledgerError('Customer opted out of texts. Use email instead.');
+   await sms(destination,body);
+  }else await email(destination,'HTFO payment request for agreement #'+row.id,body,row.document.customer.first_name,req.user,row.document.submission_id||null);
+ }catch(e){
+  await q("UPDATE crm_store_payment_links SET status='failed' WHERE invoice=$1 AND status='pending'",[invoice]);
+  if(e.publicCode)throw e;
+  ledgerError('Delivery failed. Verify the contact and try again.',502);
+ }
+ res.json({channel,to:destination,invoice});
+}));
+router.get('/crm/v1/secure-payment',(_req,res)=>res.set('Cache-Control','no-store').set('Referrer-Policy','no-referrer').type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HTFO | Agreement payment</title><style>body{font:17px/1.5 system-ui;background:#edf5fb;color:#103450;margin:0}main{margin:10vh auto;max-width:420px;background:white;padding:28px;border-radius:18px}button{background:#075e86;color:white;font:inherit;padding:14px;border:0;border-radius:10px;width:100%}h1{font-size:24px}a{color:#075e86}</style></head><body><main><b>HOT TUB FACTORY OUTLET</b><h1>Agreement payment</h1><p role="status" id="status">Checking your payment request…</p><button id="go" hidden>Continue to Authorize.Net</button><p>Enter card details only on Authorize.Net. If you already paid, contact us before trying again.</p><a href="tel:+14123260361">412-326-0361</a></main><script src="/api/service/crm/v1/secure-payment.js"></script></body></html>`));
+router.get('/crm/v1/secure-payment.js',(_req,res)=>res.type('application/javascript').send(`
+const statusBox=document.getElementById('status'),button=document.getElementById('go'),key=location.hash.slice(1);
+async function request(start){
+ const r=await fetch('/api/service/crm/v1/secure-payment',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key,start})});
+ const data=await r.json();if(!r.ok)throw Error(data.error||'Payment unavailable. Please call HTFO.');return data
+}
+function failed(e){button.hidden=true;statusBox.textContent=e.message}
+request(false).then(d=>{statusBox.textContent='Agreement #'+d.id+' • Amount due on this request '+d.amount;button.hidden=false}).catch(failed);
+button.onclick=async()=>{button.disabled=true;try{
+ const d=await request(true),form=document.createElement('form'),input=document.createElement('input');
+ form.method='post';form.action=d.action;input.type='hidden';input.name='token';input.value=d.token;
+ form.append(input);document.body.append(form);form.submit()
+}catch(e){failed(e)}};
+`));
+router.post('/crm/v1/secure-payment',ledgerHandler(async(req,res)=>{
+ const {key,start}=req.body;
+ if(!/^[a-f0-9]{64}$/.test(key))ledgerError('Invalid link.',410);
+ await initAgreementPayments();
+ const hash=agreementDigest(key);
+ const link=(await q("SELECT * FROM crm_store_payment_links WHERE token_hash=$1 AND expires_at>NOW() AND status='pending'",[hash])).rows[0];
+ if(!link)ledgerError('Link already opened, expired or replaced. Contact HTFO for help.',410);
+ const session=await transaction(async run=>{
+  const d=(await run('SELECT document,version FROM crm_sales_drafts WHERE id=$1 AND archived_at IS NULL FOR UPDATE',[link.draft_id])).rows[0];
+  if(!d||link.draft_version!==d.version||link.amount>d.document.totals.balance)ledgerError('Balance changed. Contact HTFO for a new link.');
+  if(start!==true)return {id:link.draft_id,amount:receiptMoney(link.amount)};
+  const claimed=await run("UPDATE crm_store_payment_links SET status='opened',opened_at=NOW() WHERE invoice=$1 AND status='pending' AND expires_at>NOW()",[link.invoice]);
+  if(!claimed.rowCount)ledgerError('Checkout was already opened.');
+  return null;
+ });
+ if(session)return res.json(session);
+ try{
+  const r=await storePayment({op:'form',invoice:link.invoice,cents:link.amount});
+  if(!r.token||r.action!=='https://accept.authorize.net/payment/payment')throw Error();
+  res.json({token:r.token,action:r.action});
+ }catch{
+  await q("UPDATE crm_store_payment_links SET status='pending',opened_at=NULL WHERE invoice=$1 AND status='opened'",[link.invoice]);
+  ledgerError('Checkout unavailable. Please reopen the link later.',503);
+ }
+}));
+async function creditAgreement(invoice,transactionId){
+ await initAgreementPayments();await ensureLedger();
+ const link=(await q('SELECT * FROM crm_store_payment_links WHERE invoice=$1',[invoice])).rows[0];
+ if(!link||!link.opened_at)return false;
+ if(link.transaction_id&&(!transactionId||transactionId===link.transaction_id))return true;
+ const verified=await storePayment({op:'verify',invoice,transactionId});
+ if(!verified.paid)return false;
+ if(verified.invoice!==invoice||verified.cents!==link.amount||!/^\d{1,20}$/.test(verified.transactionId)||transactionId&&transactionId!==verified.transactionId)throw Error('Payment verification mismatch');
+ return transaction(async run=>{
+  const row=(await run('SELECT * FROM crm_sales_drafts WHERE id=$1 FOR UPDATE',[link.draft_id])).rows[0];
+  const current=(await run('SELECT * FROM crm_store_payment_links WHERE invoice=$1 FOR UPDATE',[invoice])).rows[0];
+  if(current.transaction_id===verified.transactionId)return true;
+  if(current.transaction_id||!row||link.amount>row.document.totals.balance)throw Error('Review payment before posting');
+  const when=verified.utc?new Date(verified.utc):new Date();
+  const entry={date:when.toLocaleDateString('en-CA',{timeZone:'America/New_York'}),method:'Card — paid externally',reference:verified.transactionId,amount:link.amount};
+  const payments=row.document.payments;
+  if(payments.some(p=>p.method===entry.method&&p.reference===entry.reference))throw Error('Review duplicate transaction');
+  const next=validateSalesDraft({...row.document,payments:[...payments,entry]});
+  const doc={...row.document,payments:next.payments,totals:next.totals};
+  await run('INSERT INTO crm_sales_receipts(draft_id,payment_index,request_id,posted_by,payment,totals) VALUES($1,$2,$3,$4,$5,$6)',[row.id,payments.length,randomUUID(),link.actor,JSON.stringify(entry),JSON.stringify(next.totals)]);
+  await run("UPDATE crm_sales_drafts SET document=$1,version=version+1,updated_by='Authorize.Net store',updated_at=NOW() WHERE id=$2",[JSON.stringify(doc),row.id]);
+  await run("UPDATE crm_store_payment_links SET status='paid',transaction_id=$1,paid_at=NOW() WHERE invoice=$2",[entry.reference,invoice]);
+  return true;
+ });
+}
+router.post('/crm/v1/agreement-payments/capture',async(req,res)=>{
+ const a=Buffer.from(process.env.FULFILLMENT_WEBHOOK_SECRET||''),b=Buffer.from(req.get('x-htfo-fulfillment-secret')||'');
+ if(!a.length||a.length!==b.length||!timingSafeEqual(a,b))return res.sendStatus(404);
+ const {invoice,transactionId}=req.body;
+ if(!/^SA[0-9a-f]{18}$/.test(invoice)||!/^\d{1,20}$/.test(transactionId))return res.sendStatus(400);
+ try{if(await creditAgreement(invoice,transactionId))return res.json({ok:true})}catch{}
+ console.warn('Agreement capture needs reconciliation',invoice);res.sendStatus(503);
 });
+let polling=false;
+async function reconcileAgreements(){
+ if(polling)return;
+ polling=true;
+ try{
+  await initAgreementPayments();
+  const rows=(await q("SELECT invoice FROM crm_store_payment_links WHERE status='opened' AND opened_at>NOW()-INTERVAL '24 hours' ORDER BY opened_at DESC")).rows;
+  for(const row of rows)try{await creditAgreement(row.invoice)}catch{console.warn('Agreement reconciliation retry',row.invoice)}
+ }catch{console.warn('Agreement payment reconciliation unavailable')}
+ finally{polling=false}
+}
+setTimeout(checkStore,4500).unref();
+setInterval(reconcileAgreements,90000).unref();
+
 const ledgerPath='/crm/v1/sales-drafts/:id/ledger';
 const receiptMoney=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n/100);
 const paymentDay=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/New_York'});
@@ -1030,7 +1177,7 @@ router.post(ledgerPath,...guard,salesIdentity,ledgerHandler(async(req,res)=>{
   if(photo.length<100||photo.length>850000||photo.readUInt16BE(0)!==65496||photo.readUInt16BE(photo.length-2)!==65497)ledgerError('Choose a valid check image up to 850 KB.');
   await ensureCheckImages();
  }
- await ensureLedger();
+ await ensureLedger();await initAgreementPayments();
  const result=await transaction(async run=>{
   const row=await signedAccount(run,req,true);
   const prior=(await run('SELECT payment_index,payment FROM crm_sales_receipts WHERE draft_id=$1 AND request_id=$2',[row.id,request_id])).rows[0];
@@ -1038,6 +1185,7 @@ router.post(ledgerPath,...guard,salesIdentity,ledgerHandler(async(req,res)=>{
    if(paymentFingerprint(prior.payment)!==paymentFingerprint(entry))ledgerError('Payment request already used. Refresh history.');
    return {row,index:prior.payment_index,replayed:true};
   }
+  if(await activeForm(run,row.id))ledgerError('Card checkout in progress. Refresh payments before recording other funds.');
   if(version!==row.version)ledgerError('Agreement changed. Refresh payments and verify the balance before recording.');
   const d=validateSalesDraft(row.document),index=d.payments.length;
   if(index>=40)ledgerError('Payment history is full. Contact management.');
