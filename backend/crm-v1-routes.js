@@ -565,7 +565,8 @@ router.post('/crm/v1/sales-drafts/:id/execute',...guard,salesIdentity,async(req,
   const customer_png=signatureImage(req.body.customer_signature,'Customer'),salesperson_png=signatureImage(req.body.salesperson_signature,'Salesperson');
   const ownerEmail='ray@hottubfactoryoutlet.com',salesEmail=staffEmail(req.user);
   if(!salesEmail||!salesEmail.includes('@'))return res.status(409).json({error:'Salesperson email is not configured'});
-  const pdf=await signedPdf(d,draft.id,{customer_name:customerName,salesperson_name:salesName,customer_png,salesperson_png,terms_text:terms,terms_version:termsVersion});
+  const executedAt=new Date();
+   const pdf=await signedPdf(d,draft.id,{executed_at:executedAt,customer_name:customerName,salesperson_name:salesName,customer_png,salesperson_png,terms_text:terms,terms_version:termsVersion});
   const hash=createHash('sha256').update(pdf).digest('hex');
   await ensure();
   await transaction(async run=>{
@@ -589,9 +590,9 @@ router.post('/crm/v1/sales-drafts/:id/execute',...guard,salesIdentity,async(req,
     [submissionId,d.customer.first_name,d.customer.last_name,d.customer.email,d.customer.phone,JSON.stringify({created_by_signed_agreement:draft.id}),'Hot Tub',d.spa.brand,d.spa.model,req.user.name||req.user.username,d.location]);
   }
   await run(`INSERT INTO crm_sales_executed_contracts
-   (draft_id,submission_id,customer_email,salesperson_email,executed_document,customer_name,salesperson_name,customer_signature,salesperson_signature,terms_text,terms_version,pdf_data,pdf_sha256)
-   VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13)`,
-   [draft.id,submissionId,d.customer.email,salesEmail,JSON.stringify(d),customerName,salesName,customer_png,salesperson_png,terms,termsVersion,pdf,hash]);
+   (draft_id,submission_id,customer_email,salesperson_email,executed_document,customer_name,salesperson_name,customer_signature,salesperson_signature,terms_text,terms_version,pdf_data,pdf_sha256,executed_at)
+   VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+   [draft.id,submissionId,d.customer.email,salesEmail,JSON.stringify(d),customerName,salesName,customer_png,salesperson_png,terms,termsVersion,pdf,hash,executedAt]);
   });
   res.status(201).json({ok:true,draft_id:draft.id,sha256:hash,stored:true,delivery:'pending'});
  }catch(e){res.status(400).json({error:e.message||'Could not execute contract'})}
@@ -602,9 +603,18 @@ router.get('/crm/v1/leads/:submissionId/signed-contracts',...guard,salesIdentity
 router.get('/crm/v1/sales-drafts/:id/executed-pdf',...guard,salesIdentity,async(req,res)=>{
  try{
   await ensureExecutedContracts();
-  const row=(await q('SELECT c.pdf_data,d.owner_user_id FROM crm_sales_executed_contracts c JOIN crm_sales_drafts d ON d.id=c.draft_id WHERE c.draft_id=$1',[req.params.id])).rows[0];
+  const row=(await q('SELECT c.pdf_data,c.executed_document,c.executed_at,c.customer_signature,c.salesperson_signature,c.customer_name,c.salesperson_name,c.terms_text,c.terms_version,d.owner_user_id FROM crm_sales_executed_contracts c JOIN crm_sales_drafts d ON d.id=c.draft_id WHERE c.draft_id=$1',[req.params.id])).rows[0];
   if(!row)return res.status(404).json({error:'Executed contract not found'});
   if(!salesAdmin(req)&&String(row.owner_user_id)!==String(req.user.sub))return res.status(403).json({error:'Not authorized'});
+  if(req.query.print==='duplex'){
+   if(!row.executed_at||!row.terms_text||!row.customer_signature||!row.salesperson_signature)return res.status(409).json({error:'Print copy unavailable. Download the original PDF.'});
+   const printable=await signedPdf(row.executed_document,req.params.id,{
+    customer_name:row.customer_name,salesperson_name:row.salesperson_name,
+    customer_png:row.customer_signature,salesperson_png:row.salesperson_signature,
+    terms_text:row.terms_text,terms_version:row.terms_version,executed_at:row.executed_at,print_copy:true
+   });
+   return res.type('application/pdf').set('Cache-Control','private, no-store').set('Content-Disposition','attachment; filename="HTFO-Print-'+req.params.id+'.pdf"').send(printable);
+  }
   res.type('application/pdf').set('Content-Disposition','attachment; filename="HTFO-Signed-'+req.params.id+'.pdf"').send(row.pdf_data);
  }catch(e){res.status(500).json({error:'Unable to read signed contract'})}
 });
