@@ -212,6 +212,9 @@ const captured=tx=>Number(tx.responseCode)===1&&['capturedPendingSettlement','se
 async function handoffPaidTransaction(transId){
   const tx=await transactionDetails(transId);
   if(!captured(tx))return {skipped:'payment not captured'};
+  if(/^SA[0-9a-f]{18}$/.test(tx.order?.invoiceNumber||'')){
+    return fulfillmentPost('/crm/v1/agreement-payments/capture',{invoice:tx.order.invoiceNumber,transactionId:String(transId)});
+  }
   if(tx.subscription?.id){
     return fulfillmentPost('/fulfillment/autoship-payment',{
       subscription_id:String(tx.subscription.id),transaction_id:String(transId),payment_number:Number(tx.subscription.payNum),
@@ -309,6 +312,50 @@ async function cancelAutoShip(id){
   await fulfillmentPost('/fulfillment/autoship-cancelled',{subscription_id:id});
 }
 
+
+// Signed agreement payments reuse the store merchant without creating a cart or shipment.
+async function agreementToken(invoice,cents){
+ const result=await anet({getHostedPaymentPageRequest:{
+  merchantAuthentication:auth(),
+  transactionRequest:{transactionType:'authCaptureTransaction',amount:(cents/100).toFixed(2),order:{invoiceNumber:invoice,description:'Hot Tub Factory Outlet agreement payment'}},
+  hostedPaymentSettings:{setting:[
+   {settingName:'hostedPaymentReturnOptions',settingValue:JSON.stringify({showReceipt:true,url:'https://hottubfactoryoutlet.com/',urlText:'Continue'})},
+   {settingName:'hostedPaymentCustomerOptions',settingValue:JSON.stringify({showEmail:true,requiredEmail:true})},
+   {settingName:'hostedPaymentPaymentOptions',settingValue:JSON.stringify({showCreditCard:true,showBankAccount:false})}
+  ]}
+ }});
+ if(!result.token)throw Error('Checkout unavailable');
+ return {token:result.token,action:authForm};
+}
+let agreementReadyUntil=0;
+app.post('/internal/agreement-payments',async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ const expected=Buffer.from(process.env.FULFILLMENT_WEBHOOK_SECRET||''),supplied=Buffer.from(req.get('x-htfo-fulfillment-secret')||'');
+ if(!expected.length||expected.length!==supplied.length||!timingSafeEqual(expected,supplied))return res.sendStatus(404);
+ const {op,invoice,cents,transactionId}=req.body||{};
+ if(!storePaymentSettings.ready||storePaymentSettings.sandbox)return res.sendStatus(503);
+ try{
+  if(op==='ready'){
+   if(Date.now()>agreementReadyUntil){
+    // Issue and discard a form token. No payment information or charge is submitted.
+    await agreementToken('PROBE'+randomBytes(6).toString('hex'),100);
+    await findUnsettledByInvoice('HTFO-PROBE');
+    agreementReadyUntil=Date.now()+30*60*1000;
+   }
+   return res.json({ready:true});
+  }
+  if(!/^SA[0-9a-f]{18}$/.test(invoice))return res.sendStatus(400);
+  if(op==='form'&&Number.isSafeInteger(cents)&&cents>=100&&cents<=100000000)return res.json(await agreementToken(invoice,cents));
+  if(op!=='verify')return res.sendStatus(400);
+  const id=transactionId||(await findUnsettledByInvoice(invoice))?.transId;
+  if(!id)return res.json({paid:false});
+  if(!/^\d{1,20}$/.test(String(id)))return res.sendStatus(400);
+  const tx=await transactionDetails(id);
+  if(!captured(tx)||tx.order?.invoiceNumber!==invoice||String(tx.transId)!==String(id))return res.json({paid:false});
+  const amount=Math.round(Number(tx.settleAmount||tx.authAmount)*100);
+  return res.json({paid:true,invoice,cents:amount,transactionId:String(id),utc:tx.submitTimeUTC});
+ }catch(e){console.warn('Agreement gateway check failed',e.code||'unavailable');return res.sendStatus(503)}
+});
 app.post('/internal/pos-autoship/cancel',async(req,res)=>{
   const expected=Buffer.from(process.env.FULFILLMENT_WEBHOOK_SECRET||''),supplied=Buffer.from(req.get('x-htfo-fulfillment-secret')||'');
   if(!expected.length||expected.length!==supplied.length||!timingSafeEqual(expected,supplied))return res.sendStatus(404);
