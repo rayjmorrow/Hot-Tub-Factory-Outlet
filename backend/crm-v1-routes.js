@@ -1019,14 +1019,38 @@ async function checkStore(){
 router.get('/crm/v1/payment-request-status',...guard,salesIdentity,async(_req,res)=>res.set('Cache-Control','no-store').json({enabled:await checkStore()}));
 const agreementDigest=s=>createHash('sha256').update(s).digest('hex');
 const activeForm=async(run,id)=>(await run("SELECT invoice FROM crm_store_payment_links WHERE draft_id=$1 AND status='opened' AND opened_at>NOW()-INTERVAL '30 minutes'",[id])).rowCount>0;
+// Cross-salesperson access is limited to requesting payment on signed agreements.
+function mayRequestAcrossSales(req){
+ return salesAdmin(req)||['rick','rick@hottubfactoryoutlet.com'].includes(String(req.user.username||'').trim().toLowerCase());
+}
+function spaRequestDue(doc){
+ const t=doc.totals,f=doc.finance;
+ return Math.max(0,t.balance-(f?.complete&&f.bank?Number(t.finance_outstanding||0):0));
+}
+router.get('/crm/v1/operations/spa-balances',...guard,salesIdentity,ledgerHandler(async(req,res)=>{
+ const {customer,agreement}=req.query;
+ if(!/^[1-9]\d{0,17}$/.test(customer||agreement)||Boolean(customer)===Boolean(agreement))ledgerError('Choose a customer or agreement.',400);
+ const rows=(await q(`SELECT d.id,d.document,d.version FROM crm_sales_drafts d
+ JOIN crm_sales_executed_contracts e ON e.draft_id=d.id
+ WHERE d.archived_at IS NULL AND ($1::boolean OR d.owner_user_id=$2)
+ AND ($3::bigint=d.id OR EXISTS(
+ SELECT 1 FROM service_customers c WHERE c.id=$4 AND c.archived_at IS NULL
+ AND lower(trim(c.first_name))=lower(trim(d.document->'customer'->>'first_name'))
+ AND lower(trim(c.last_name))=lower(trim(d.document->'customer'->>'last_name'))
+ AND ((trim(c.email)<>'' AND lower(trim(c.email))=lower(trim(d.document->'customer'->>'email')))
+ OR (length(regexp_replace(c.phone,'[^0-9]','','g'))>=10 AND right(regexp_replace(c.phone,'[^0-9]','','g'),10)=right(regexp_replace(d.document->'customer'->>'phone','[^0-9]','','g'),10)))))
+ ORDER BY d.updated_at DESC`,[mayRequestAcrossSales(req),req.user.sub,agreement||null,customer||null])).rows;
+ res.json(rows.map(({id,version,document:d})=>({id,version,name:[d.customer.first_name,d.customer.last_name].join(' '),model:[d.spa.brand,d.spa.model].join(' '),date:d.contract_date,phone:d.customer.phone,email:d.customer.email,balance:d.totals.balance,due:spaRequestDue(d),covered:!!d.totals.payment_requirement_met})));
+}));
 router.post('/crm/v1/sales-drafts/:id/payment-link',...guard,salesIdentity,ledgerHandler(async(req,res)=>{
  if(!await checkStore())ledgerError('Store checkout is unavailable. No payment request sent.');
  const {channel,amount_cents:amount,destination,version}=req.body;
  if(!['email','sms'].includes(channel)||!Number.isSafeInteger(amount)||amount<100||amount>100000000)ledgerError('Choose email or text and enter at least $1.');
  const token=randomBytes(32).toString('hex'),invoice='SA'+randomBytes(9).toString('hex');
  const row=await transaction(async run=>{
-  const d=await signedAccount(run,req,true);
+  const d=await signedAccount(run,req,true,true);
   const doc=d.document;
+  if((req.body.operations||(!salesAdmin(req)&&String(d.owner_user_id)!==String(req.user.sub)))&&amount>spaRequestDue(doc))ledgerError('Payment exceeds the amount due after financing. Refresh the balance.');
   if(d.version!==version)ledgerError('Refresh payments before sending.');
   if(!destination||destination!==(channel==='email'?doc.customer.email:doc.customer.phone))ledgerError('Verify the saved customer destination.');
   if(amount>doc.totals.balance||doc.payments.length>=40)ledgerError('Check the outstanding balance and payment history.');
@@ -1146,10 +1170,10 @@ function ledgerHandler(fn){
   catch(e){res.status(e.publicCode||500).json({error:e.publicCode?e.message:'Unable to complete this action. Refresh the payment history before retrying.'})}
  };
 }
-async function signedAccount(run,req,lock=false){
+async function signedAccount(run,req,lock=false,requestOnly=false){
  const row=(await run('SELECT d.*,true AS executed FROM crm_sales_drafts d JOIN crm_sales_executed_contracts c ON c.draft_id=d.id WHERE d.id=$1 AND d.archived_at IS NULL'+(lock?' FOR UPDATE OF d':''),[req.params.id])).rows[0];
  if(!row)ledgerError('Open an active signed agreement.',404);
- if(!salesAdmin(req)&&String(row.owner_user_id)!==String(req.user.sub))ledgerError('Only the original salesperson or an administrator may manage payments.',403);
+ if(!(requestOnly&&mayRequestAcrossSales(req))&&!salesAdmin(req)&&String(row.owner_user_id)!==String(req.user.sub))ledgerError('Only the original salesperson or an administrator may manage payments.',403);
  return row;
 }
 let ledgerSchema;
