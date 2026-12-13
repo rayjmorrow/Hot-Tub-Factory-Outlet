@@ -389,7 +389,8 @@ function validateSalesDraft(input){
  spa.inventory_mode=input.spa?.inventory_mode==='in_stock'?'in_stock':'special_order';spa.inventory_unit_id=spa.inventory_mode==='in_stock'?(Number.isSafeInteger(Number(input.spa?.inventory_unit_id))?Number(input.spa.inventory_unit_id):0):0;
  const msrp=cents(input.msrp,'MSRP'),discount=cents(input.discount,'discount');
  if(discount>msrp)throw new Error('Spa discount cannot exceed MSRP');
- if(!Array.isArray(input.items)||input.items.length>40)throw new Error('Use no more than 40 accessory lines');
+ const packageCount=Array.isArray(input.items)?['Deluxe Locking Cover','Standard Delivery','Frog @Ease Start Up Package'].filter(name=>input.items.some(x=>x?.description===name+' (included)'&&x.unit_price===0&&x.quantity===1&&x.taxable===false)).length:0;
+ if(!Array.isArray(input.items)||input.items.length>40+packageCount)throw new Error('Use no more than 40 accessory lines');
  const items=input.items.map(x=>{const quantity=Number(x.quantity);if(!Number.isInteger(quantity)||quantity<1||quantity>100)throw new Error('Accessory quantity must be 1–100');return {description:text(x.description),quantity,unit_price:cents(x.unit_price,'accessory price'),taxable:x.taxable!==false}});
  const rate=Number(input.tax_rate);if(!Number.isInteger(rate)||rate<0||rate>1500)throw new Error('Tax rate must be between 0% and 15%');
  if(!Array.isArray(input.payments)||input.payments.length>40)throw new Error('Use no more than 40 payment records');
