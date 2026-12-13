@@ -57,8 +57,18 @@ export async function renderProfessionalSignedAgreement(d,id,sign){
   charge('Subtotal',d.totals.subtotal);
   charge('Sales tax',d.totals.tax);
   charge('TOTAL PURCHASE PRICE',d.totals.total,true);
-  charge('Payments recorded',d.totals.paid);
-  charge('BALANCE DUE',d.totals.balance,true);
+  if(sign.current){
+   charge('Payments at signing',d.totals.paid);
+   charge('Balance at signing',d.totals.balance);
+   band('Account update as of '+sign.current.date+'  /  Separate from signed terms');
+   charge('Current total including approved changes',sign.current.total);
+   charge('Total payments received',sign.current.paid);
+   charge('CURRENT BALANCE DUE',sign.current.balance,true);
+   if(sign.current.overpayment)charge('Overpayment',sign.current.overpayment);
+  }else{
+   charge('Payments recorded',d.totals.paid);
+   charge('BALANCE DUE',d.totals.balance,true);
+  }
   if(d.notes){band('Sale notes');rows.push({notes:d.notes})}
   function layout(size){
    const result=[];
