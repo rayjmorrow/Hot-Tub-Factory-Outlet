@@ -188,14 +188,15 @@ async function showCustomerSignedContracts(submissionId){
   const docs=await api('/crm/v1/leads/'+encodeURIComponent(submissionId)+'/signed-contracts');
   if(currentDetail?.lead?.submission_id!==submissionId)return;
   if(!docs.length){target.textContent='No signed agreements yet';return}
-  target.innerHTML=docs.map(x=>'<button type="button" class="btn secondary" data-executed="'+esc(x.draft_id)+'">Signed agreement #'+esc(x.draft_id)+' · '+esc(new Date(x.executed_at).toLocaleDateString())+' · Download PDF</button>').join('');
+  target.innerHTML=docs.map(x=>'<div style="margin:10px 0">Signed agreement #'+esc(x.draft_id)+' · '+esc(new Date(x.executed_at).toLocaleDateString("en-US",{timeZone:"America/New_York"}))+'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"><button class="btn primary" type="button" data-print="duplex" data-executed="'+esc(x.draft_id)+'">Download print copy</button><button class="btn secondary" type="button" data-executed="'+esc(x.draft_id)+'">Download original PDF</button></div><small>Print on US Letter, double-sided, flip on long edge.</small></div>').join('');
   target.querySelectorAll('[data-executed]').forEach(button=>button.onclick=async()=>{
    button.disabled=true;
    try{
-    const resp=await fetch(API+'/crm/v1/sales-drafts/'+button.dataset.executed+'/executed-pdf',{headers:{Authorization:'Bearer '+token}});
+    const duplex=button.dataset.print==='duplex';
+    const resp=await fetch(API+'/crm/v1/sales-drafts/'+button.dataset.executed+'/executed-pdf'+(duplex?'?print=duplex':''),{headers:{Authorization:'Bearer '+token}});
     if(!resp.ok)throw Error('Download unavailable ('+resp.status+')');
     const blob=await resp.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');
-    a.href=url;a.download='HTFO-Signed-'+button.dataset.executed+'.pdf';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    a.href=url;a.download=(duplex?'HTFO-Print-':'HTFO-Signed-')+button.dataset.executed+'.pdf';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
    }catch(e){alert(e.message)}finally{button.disabled=false}
   });
  }catch(e){target.textContent='Could not retrieve signed agreements: '+e.message}
