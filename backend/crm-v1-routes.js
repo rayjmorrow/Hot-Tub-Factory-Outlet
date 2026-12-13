@@ -982,4 +982,123 @@ router.post(specialtyPath,async(req,res)=>{
  res.json(result.rows[0]);
  }catch{res.status(500).json({error:'Draft could not be saved'})}
 });
+
+// Signed sales: append to the working ledger only. Never update the executed snapshot.
+router.get('/crm/v1/payment-request-status',...guard,salesIdentity,(_req,res)=>{
+ const enabled=process.env.AUTHNET_PAYMENT_LINKS_ENABLED==='true'&&Boolean(process.env.AUTHNET_API_LOGIN_ID&&process.env.AUTHNET_TRANSACTION_KEY&&process.env.AUTHNET_SIGNATURE_KEY);
+ res.set('Cache-Control','no-store').json({enabled});
+});
+const ledgerPath='/crm/v1/sales-drafts/:id/ledger';
+const receiptMoney=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n/100);
+const paymentDay=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/New_York'});
+function ledgerError(message,code=409){throw Object.assign(new Error(message),{publicCode:code})}
+function ledgerHandler(fn){
+ return async(req,res)=>{
+  res.set('Cache-Control','private, no-store');
+  try{await fn(req,res)}
+  catch(e){res.status(e.publicCode||500).json({error:e.publicCode?e.message:'Unable to complete this action. Refresh the payment history before retrying.'})}
+ };
+}
+async function signedAccount(run,req,lock=false){
+ const row=(await run('SELECT d.*,true AS executed FROM crm_sales_drafts d JOIN crm_sales_executed_contracts c ON c.draft_id=d.id WHERE d.id=$1 AND d.archived_at IS NULL'+(lock?' FOR UPDATE OF d':''),[req.params.id])).rows[0];
+ if(!row)ledgerError('Open an active signed agreement.',404);
+ if(!salesAdmin(req)&&String(row.owner_user_id)!==String(req.user.sub))ledgerError('Only the original salesperson or an administrator may manage payments.',403);
+ return row;
+}
+let ledgerSchema;
+function ensureLedger(){
+ return ledgerSchema??=q(`CREATE TABLE IF NOT EXISTS crm_sales_receipts(
+ draft_id BIGINT NOT NULL REFERENCES crm_sales_drafts(id), payment_index INTEGER NOT NULL,
+ request_id UUID NOT NULL UNIQUE, posted_by BIGINT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ payment JSONB NOT NULL, totals JSONB NOT NULL, PRIMARY KEY(draft_id,payment_index))`).catch(e=>{ledgerSchema=null;throw e});
+}
+router.get(ledgerPath,...guard,salesIdentity,ledgerHandler(async(req,res)=>{
+ res.json(await signedAccount(q,req));
+}));
+router.post(ledgerPath,...guard,salesIdentity,ledgerHandler(async(req,res)=>{
+ const {request_id,version,amount,method,date,reference='',image}=req.body;
+ if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(request_id))ledgerError('Invalid payment request ID.');
+ if(!Number.isSafeInteger(amount)||amount<1||!['Cash','Check','Card — paid externally','Bank funding received','Other'].includes(method))ledgerError('Enter a valid amount and payment method.');
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||date>paymentDay())ledgerError('Choose a valid payment date through today.');
+ if(typeof reference!=='string'||reference.length>60||/(?:\d[ -]?){13,}/.test(reference)||/[\r\n]/.test(reference))ledgerError('Use a short reference. Never enter a card number.');
+ const entry={amount,method,date,reference:reference.trim()};
+ if(method!=='Cash'&&!entry.reference)ledgerError('Enter the payment reference or approval code.');
+ let photo;
+ if(method==='Check'){
+  if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image||''))ledgerError('Attach a photo of the check.');
+  photo=Buffer.from(image.split(',')[1],'base64');
+  if(photo.length<100||photo.length>850000||photo.readUInt16BE(0)!==65496||photo.readUInt16BE(photo.length-2)!==65497)ledgerError('Choose a valid check image up to 850 KB.');
+  await ensureCheckImages();
+ }
+ await ensureLedger();
+ const result=await transaction(async run=>{
+  const row=await signedAccount(run,req,true);
+  const prior=(await run('SELECT payment_index,payment FROM crm_sales_receipts WHERE draft_id=$1 AND request_id=$2',[row.id,request_id])).rows[0];
+  if(prior){
+   if(paymentFingerprint(prior.payment)!==paymentFingerprint(entry))ledgerError('Payment request already used. Refresh history.');
+   return {row,index:prior.payment_index,replayed:true};
+  }
+  if(version!==row.version)ledgerError('Agreement changed. Refresh payments and verify the balance before recording.');
+  const d=validateSalesDraft(row.document),index=d.payments.length;
+  if(index>=40)ledgerError('Payment history is full. Contact management.');
+  if(amount>d.totals.balance)ledgerError('Payment exceeds the remaining balance.');
+  if(d.payments.some(p=>p.method===method&&entry.reference&&p.reference===entry.reference&&p.amount===amount&&p.date===date))ledgerError('Matching reference, date and amount already recorded. Verify payment history.');
+  const next=validateSalesDraft({...d,payments:[...d.payments,entry]});
+  const document={...row.document,payments:next.payments,totals:next.totals};
+  await run('INSERT INTO crm_sales_receipts(draft_id,payment_index,request_id,posted_by,payment,totals) VALUES($1,$2,$3,$4,$5,$6)',[row.id,index,request_id,req.user.sub,JSON.stringify(entry),JSON.stringify(next.totals)]);
+  if(photo)await run('INSERT INTO crm_sales_check_images(draft_id,payment_index,payment_fingerprint,content,created_by) VALUES($1,$2,$3,$4,$5)',[row.id,index,paymentFingerprint(entry),photo,req.user.username]);
+  const updated=(await run('UPDATE crm_sales_drafts SET document=$1,version=version+1,updated_by=$2,updated_at=NOW() WHERE id=$3 RETURNING *',[JSON.stringify(document),req.user.name||req.user.username,row.id])).rows[0];
+  return {row:{...updated,executed:true},index};
+ });
+ res.json(result);
+}));
+function receiptFile(r){
+ return new Promise((resolve,reject)=>{
+  const pdf=new PDFDocument({size:'LETTER',margin:46}),buffers=[];
+  pdf.on('data',b=>buffers.push(b));pdf.on('error',reject);pdf.on('end',()=>resolve(Buffer.concat(buffers)));
+  pdf.fillColor('#10628d').font('Helvetica-Bold').fontSize(14).text('HOT TUB FACTORY OUTLET');
+  pdf.moveDown().fontSize(24).fillColor('#132e48').text('Payment receipt #'+r.number);
+  pdf.fontSize(12).moveDown().text(r.name).font('Helvetica').text('Sales agreement #'+r.id+'   /   '+r.p.date);
+  pdf.moveDown().fontSize(14).text('Payment received by '+r.method.toLowerCase());
+  pdf.font('Helvetica-Bold').fontSize(28).fillColor('#10628d').text(receiptMoney(r.p.amount));
+  pdf.moveDown().fontSize(11).fillColor('#132e48').text(r.snapshot?'Account after this payment':'Account at time of issue • '+paymentDay());
+  for(const [label,n] of [['Contract total',r.t.total],['Total paid',r.t.paid],['Remaining balance',r.t.balance]]){
+   pdf.moveDown().fontSize(13).text(label+'     '+receiptMoney(n));
+  }
+  pdf.moveDown(2).font('Helvetica').fontSize(10).text('Keep this receipt with your signed agreement. Check payments are subject to clearance.').text('Questions? Call 412-326-0361.');
+  pdf.end();
+ });
+}
+async function getReceipt(req){
+ const row=await signedAccount(q,req),i=Number(req.params.index),d=row.document,p=d.payments?.[i];
+ if(!Number.isInteger(i)||i<0||!p||p.amount<=0)ledgerError('Payment not found.',404);
+ await ensureLedger();
+ const snapshot=(await q('SELECT payment,totals FROM crm_sales_receipts WHERE draft_id=$1 AND payment_index=$2',[row.id,i])).rows[0];
+ if(snapshot&&paymentFingerprint(snapshot.payment)!==paymentFingerprint(p))ledgerError('Receipt does not match payment. Contact management.');
+ return {id:row.id,number:row.id+'-'+String(i+1).padStart(2,'0'),p,method:p.method==='Card — paid externally'?'Card':p.method,customer:d.customer,name:[d.customer.first_name,d.customer.last_name].filter(Boolean).join(' '),snapshot:!!snapshot,t:snapshot?.totals||d.totals};
+}
+router.get(ledgerPath+'/:index/receipt',...guard,salesIdentity,ledgerHandler(async(req,res)=>{
+ const r=await getReceipt(req);
+ res.type('application/pdf').attachment('HTFO-Receipt-'+r.number+'.pdf').send(await receiptFile(r));
+}));
+router.post(ledgerPath+'/:index/receipt',...guard,salesIdentity,ledgerHandler(async(req,res)=>{
+ const r=await getReceipt(req),channel=req.body.channel;
+ if(!['email','sms'].includes(channel))ledgerError('Select email or text.');
+ const to=channel==='sms'?r.customer.phone:r.customer.email;
+ if(!to||to!==req.body.destination)ledgerError('Verify the saved customer contact and refresh.');
+ if(channel==='sms'&&await opted(to))ledgerError('Customer opted out of texts. Use email or print.');
+ const message='Hot Tub Factory Outlet receipt #'+r.number+' for agreement #'+r.id+': '+receiptMoney(r.p.amount)+' received '+r.p.date+' ('+r.method+'). '+(r.snapshot?'After payment':'As of '+paymentDay())+': paid '+receiptMoney(r.t.paid)+', balance '+receiptMoney(r.t.balance)+'.'+(r.p.method==='Check'?' Subject to clearance.':'');
+ try{
+  if(channel==='sms')await sms(to,message);
+  else await sendContractPdf(to,r.name,'HTFO payment receipt #'+r.number,message,'HTFO-Receipt-'+r.number+'.pdf',await receiptFile(r),req.user);
+ }catch{ledgerError('Receipt delivery unconfirmed. Payment remains recorded. Print or retry the receipt only.',502)}
+ res.json({submitted:true,to});
+}));
+router.get(ledgerPath+'/statement',...guard,salesIdentity,ledgerHandler(async(req,res)=>{
+ const row=await signedAccount(q,req);
+ const c=(await q('SELECT executed_document,customer_name,salesperson_name,customer_signature,salesperson_signature,terms_text,terms_version,executed_at FROM crm_sales_executed_contracts WHERE draft_id=$1',[row.id])).rows[0];
+ const pdf=await signedPdf(c.executed_document,row.id,{...c,customer_png:Buffer.from(c.customer_signature),salesperson_png:Buffer.from(c.salesperson_signature),print_copy:true,current:{date:paymentDay(),...row.document.totals}});
+ res.type('application/pdf').attachment('HTFO-Balance-'+row.id+'.pdf').send(pdf);
+}));
+
 export default router;
