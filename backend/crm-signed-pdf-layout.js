@@ -4,74 +4,134 @@ const USD=cents=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}
 const ink='#14283d',muted='#556578',line='#d7e0e8',blue='#11648b';
 export async function renderProfessionalSignedAgreement(d,id,sign){
  return new Promise((resolve,reject)=>{
-  const pdf=new PDFDocument({size:'LETTER',margin:40,autoFirstPage:false,bufferPages:true,info:{Title:'HTFO Executed Sales Agreement '+id,Author:'Hot Tub Factory Outlet'}});
+  const pdf=new PDFDocument({size:'LETTER',margin:0,autoFirstPage:false,bufferPages:true,info:{Title:'HTFO Executed Sales Agreement '+id,Author:'Hot Tub Factory Outlet'}});
   const parts=[];pdf.on('data',x=>parts.push(x));pdf.on('error',reject);pdf.on('end',()=>resolve(Buffer.concat(parts)));
-  const left=40,right=572,width=532;
-  const txt=(t,x,y,w,opts={})=>pdf.font(opts.bold?'Helvetica-Bold':'Helvetica').fontSize(opts.size||9).fillColor(opts.color||ink).text(String(t??''),x,y,{width:w,lineBreak:false,...opts});
-  const rule=y=>pdf.moveTo(left,y).lineTo(right,y).strokeColor(line).lineWidth(.7).stroke();
-  const section=(label,y)=>{pdf.rect(left,y,width,20).fill('#eef3f7');txt(label.toUpperCase(),left+10,y+5,width-20,{size:9,bold:true,color:blue});return y+27};
-  const two=(a,av,b,bv,y)=>{txt(a,left+3,y,115,{size:8,color:muted});txt(av,left+120,y,140,{size:9,bold:true});txt(b,left+277,y,88,{size:8,color:muted});txt(bv,left+367,y,160,{size:9,bold:true});return y+20};
-  const pageHeader=(sub)=>{pdf.addPage();pdf.rect(0,0,612,10).fill(blue);txt('HOT TUB FACTORY OUTLET',left,25,355,{size:18,bold:true});txt('MONROEVILLE  •  WEXFORD',left,48,270,{size:8,color:muted});txt(sub,right-220,33,220,{size:10,bold:true,align:'right'});rule(66)};
-  pageHeader('SIGNED AGREEMENT #'+id);
-  let y=79;
-  y=section('Customer & sale information',y);
-  y=two('Customer',sign.customer_name,'Salesperson',sign.salesperson_name,y);
-  y=two('Email',d.customer.email||'—','Phone',d.customer.phone||'—',y);
-  const address=[d.customer.street,d.customer.city,d.customer.state,d.customer.zip].filter(Boolean).join(', ');
-  txt('Address',left+3,y,115,{size:8,color:muted});txt(address||'—',left+120,y,410,{size:9});y+=20;
-  y=two('Store / event',d.location||'Not specified','Agreement date',d.contract_date||'—',y);
-  y+=5;y=section('Spa configuration',y);
-  y=two('Manufacturer',d.spa.brand,'Model',d.spa.model,y);
-  y=two('Acrylic / shell',d.spa.shell||'—','Cabinet',d.spa.cabinet||'—',y);
-  y=two('Serial number',d.spa.serial||'Not yet assigned','Financing',d.finance?.bank||'None',y);
-  if(d.spa.manufacturer_add_ons){txt('Factory add-ons: '+d.spa.manufacturer_add_ons,left+3,y,520,{size:8.5});y+=20}
-  y+=4;y=section('Purchase details',y);
-  const priceLine=(label,amount,accent=false)=>{
-   if(accent)pdf.rect(left,y-3,width,23).fill('#e7f1f6');
-   txt(label,left+9,y,380,{size:9,bold:accent});
-   txt(USD(amount),right-148,y,137,{size:9,bold:accent,align:'right'});
-   y+=20;
-  };
-  priceLine('Spa MSRP / list price',d.msrp);
-  if(d.discount)priceLine('Negotiated sale discount',-d.discount);
-  priceLine('Spa selling price',d.msrp-d.discount);
-  const items=d.items||[];
-  if(items.length){y+=3;txt('ACCESSORIES & OPTIONS',left+9,y,320,{size:8,bold:true,color:muted});y+=17;
-    for(const item of items){if(y>505){pdf.addPage();y=54}const desc=(item.quantity||1)+' × '+item.description;
-      txt(desc,left+12,y,382,{size:8.3});txt(USD((item.quantity||1)*item.unit_price),right-148,y,137,{size:8.3,align:'right'});y+=16;}
+  const font=(size,bold=false)=>pdf.font(bold?'Helvetica-Bold':'Helvetica').fontSize(size);
+  const text=(value,x,y,size=9,bold=false,color=ink)=>font(size,bold).fillColor(color).text(String(value),x,y,{lineBreak:false});
+  const end=(value,x,y,size=9,bold=false,color=ink)=>text(value,x-font(size,bold).widthOfString(value),y,size,bold,color);
+  const rule=y=>pdf.moveTo(30,y).lineTo(582,y).lineWidth(.6).strokeColor(line).stroke();
+  const stamp=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'}).format(new Date(sign.executed_at??Date.now()));
+  function page(label){
+   pdf.addPage();
+   text('HOT TUB FACTORY OUTLET',30,26,14,true,blue);
+   end(label+'   /   #'+id,582,29,10,true);
+   rule(48);
   }
-  y+=6;rule(y);y+=9;
-  priceLine('Subtotal',d.totals.subtotal);priceLine('Sales tax',d.totals.tax);priceLine('TOTAL PURCHASE PRICE',d.totals.total,true);
-  priceLine('Payments recorded',d.totals.paid);priceLine('BALANCE DUE',d.totals.balance,true);
-  if(d.notes){y+=7;txt('SALE NOTES',left+3,y,160,{size:8,bold:true,color:muted});y+=14;pdf.font('Helvetica').fontSize(8).fillColor(ink).text(d.notes,left+3,y,{width:525});y=pdf.y+7}
-  if(y>595){pdf.addPage();y=70}
-  y+=10;rule(y);y+=12;
-  txt('ALL SALES FINAL — NO REFUNDS, RETURNS OR EXCHANGES',left,y,width,{size:10,bold:true,color:'#a92b30',align:'center'});y+=23;
-  txt('The attached Terms & Conditions are incorporated into this signed purchase agreement.',left+5,y,width-10,{size:8,align:'center'});y+=25;
-  const signY=Math.max(y,620);
-  const boxW=252,boxH=66;
-  for(const [x,name,signature,title] of [[left,sign.customer_name,sign.customer_png,'CUSTOMER SIGNATURE'],[left+280,sign.salesperson_name,sign.salesperson_png,'SALESPERSON SIGNATURE']]){
-   txt(title,x,signY,boxW,{size:8,bold:true,color:muted});
-   pdf.roundedRect(x,signY+15,boxW,boxH,5).lineWidth(.8).strokeColor(line).stroke();
-   pdf.image(signature,x+10,signY+20,{fit:[boxW-20,boxH-11],align:'left',valign:'center'});
-   txt(name,x+3,signY+85,boxW-5,{size:9,bold:true});
+  function wrap(value,width,size,bold=false){
+   const f=font(size,bold),out=[];
+   for(const p of String(value||'').split(/\r\n?|\n/)){
+    let current='';
+    for(const word of p.match(/\S+/g)||[]){
+     if(current&&f.widthOfString(current+' '+word)>width){out.push(current);current=''}
+     if(f.widthOfString(word)>width){
+      for(const ch of word){
+       if(f.widthOfString(current+ch)>width){out.push(current);current=''}
+       current+=ch;
+      }
+     }else current=current?current+' '+word:word;
+    }
+    if(current)out.push(current);
+   }
+   return out;
   }
-  txt('Electronically executed • '+new Date().toISOString()+' • Terms version '+sign.terms_version,left,746,width,{size:7.5,color:muted});
-  // Preserve the approved terms verbatim. Layout changes do not rewrite legal provisions.
-  const termLines=String(sign.terms_text||'').replace(/\r\n/g,'\n').split(/\n\s*\n/).map(p=>p.trim()).filter(Boolean);
-  const termSection=/^(?:[IVX]+\.\s|PURCHASE AGREEMENT TERMS)/i;
-  pageHeader('TERMS & CONDITIONS');
-  let ty=82;
-  txt('INCORPORATED INTO EXECUTED SALES AGREEMENT #'+id,left,ty,width,{size:9,bold:true,color:blue});ty+=21;
-  for(const paragraph of termLines){
-   const heading=termSection.test(paragraph),font=heading?'Helvetica-Bold':'Helvetica',size=heading?9.1:8.6,leading=heading?11.5:11.8;
-   const h=pdf.font(font).fontSize(size).heightOfString(paragraph,{width:width-12,lineGap:1,leading});
-   if(ty+h+7>740){pageHeader('TERMS & CONDITIONS');ty=82}
-   pdf.font(font).fontSize(size).fillColor(ink).text(paragraph,left+6,ty,{width:width-12,lineGap:1,leading});
-   ty=pdf.y+(heading?8:5);
+  const rows=[];
+  const band=label=>rows.push({label});
+  const pair=(a,av,b,bv)=>rows.push({a,av:av||'—',b,bv:bv||'—'});
+  const charge=(a,c,bold=false)=>rows.push({a,amount:USD(c),bold});
+  band('Customer & sale');
+  pair('Customer',sign.customer_name,'Salesperson',sign.salesperson_name);
+  pair('Email',d.customer.email,'Phone',d.customer.phone);
+  pair('Address',[d.customer.street,d.customer.city,d.customer.state,d.customer.zip].filter(Boolean).join(', '));
+  pair('Store / event',d.location,'Agreement date',d.contract_date);
+  band('Spa configuration');
+  pair('Manufacturer',d.spa.brand,'Model',d.spa.model);
+  pair('Acrylic / shell',d.spa.shell,'Cabinet',d.spa.cabinet);
+  pair('Serial number',d.spa.serial||'Not yet assigned','Financing',d.finance?.bank||'None');
+  if(d.spa.manufacturer_add_ons)pair('Factory add-ons',d.spa.manufacturer_add_ons);
+  band('Purchase details');
+  charge('Spa MSRP / list price',d.msrp);
+  if(d.discount)charge('Negotiated sale discount',-d.discount);
+  charge('Spa selling price',d.msrp-d.discount,true);
+  if(d.items?.length)band('Accessories & options');
+  for(const item of d.items||[])charge((item.quantity||1)+' × '+item.description,(item.quantity||1)*item.unit_price);
+  charge('Subtotal',d.totals.subtotal);
+  charge('Sales tax',d.totals.tax);
+  charge('TOTAL PURCHASE PRICE',d.totals.total,true);
+  charge('Payments recorded',d.totals.paid);
+  charge('BALANCE DUE',d.totals.balance,true);
+  if(d.notes){band('Sale notes');rows.push({notes:d.notes})}
+  function layout(size){
+   const result=[];
+   for(const r of rows){
+    if(r.label){result.push({band:r.label,h:size*2.15});continue}
+    const cols=r.notes?[[r.notes,36,540]]:r.amount?[[r.a,36,424]]:
+      [[r.av,122,r.b?183:452],...(r.b?[[r.bv,404,170]]:[])];
+    const parts=cols.map(([v,x,w])=>({x,lines:wrap(v,w,size,r.bold)}));
+    const n=Math.max(1,...parts.map(p=>p.lines.length));
+    for(let i=0;i<n;i++)result.push({r,i,parts,h:size*(i===n-1?1.65:1.18)});
+   }
+   return result;
   }
-  const pages=pdf.bufferedPageRange();
-  for(let i=0;i<pages.count;i++){pdf.switchToPage(i);rule(752);txt('HOT TUB FACTORY OUTLET  •  AGREEMENT #'+id,left,760,380,{size:7.5,color:muted});txt('Page '+(i+1)+' of '+pages.count,481,760,90,{size:7.5,color:muted,align:'right'})}
+  const names=[sign.customer_name,sign.salesperson_name].map(v=>wrap(v,258,8,true));
+  const bottom=630-10*Math.max(...names.map(a=>a.length));
+  let size=10,lines;
+  for(;size>=8;size-=.25){
+   lines=layout(size);
+   if(lines.reduce((a,v)=>a+v.h,0)<=bottom-58||size===8)break;
+  }
+  page('SIGNED AGREEMENT');
+  let y=57;
+  for(const l of lines){
+   if(y+l.h>bottom){page('AGREEMENT CONTINUED');y=57}
+   if(l.band){
+    pdf.rect(30,y,552,l.h-2).fill('#e8f1f6');
+    text(l.band.toUpperCase(),36,y+4,size-1,true,blue);
+   }else{
+    const {r,i,parts}=l;
+    if(r.bold)pdf.rect(30,y,552,l.h).fill('#edf5f8');
+    if(!i&&r.amount)end(r.amount,576,y+2,size,r.bold);
+    if(!i&&r.av){text(r.a,36,y+3,size-1,false,muted);if(r.b)text(r.b,312,y+3,size-1,false,muted)}
+    for(const p of parts)if(p.lines[i])text(p.lines[i],p.x,y+2,size,r.bold);
+   }
+   y+=l.h;
+  }
+  rule(bottom+3);
+  text('ALL SALES FINAL — NO REFUNDS, RETURNS OR EXCHANGES',32,bottom+11,10,true,'#a92b30');
+  end('Executed '+stamp,580,bottom+11,8,true);
+  text('The attached Terms & Conditions are incorporated into this signed purchase agreement.',32,bottom+28,8);
+  for(const [i,png] of [sign.customer_png,sign.salesperson_png].entries()){
+   const x=31+i*280;
+   text(i?'SALESPERSON SIGNATURE':'CUSTOMER SIGNATURE',x,bottom+46,8,true,muted);
+   if(!i)end('Signed '+stamp.replace(/, \d+:.*$/,''),x+263,bottom+46,8,true);
+   pdf.roundedRect(x,bottom+59,268,50,4).strokeColor(line).stroke();
+   pdf.image(png,x+4,bottom+62,{fit:[260,44],valign:'center'});
+   names[i].forEach((v,j)=>text(v,x+2,bottom+114+j*10,8,true));
+  }
+  // Reflow the complete signed wording. Never truncate long agreements.
+  function terms(pt){
+   const result=[];
+   for(const p of String(sign.terms_text).split(/\r\n?|\n/).map(v=>v.trim()).filter(Boolean)){
+    const bold=/^(?:[IVX]+\.\s|PURCHASE AGREEMENT TERMS)/i.test(p)&&p.length<125;
+    wrap(p,550,pt,bold).forEach((v,j)=>result.push({v,bold,gap:j?0:bold?2:.25}));
+   }
+   return result;
+  }
+  let pt=10,body;
+  for(;pt>=6.89;pt=Math.round((pt-.1)*10)/10){
+   pt=Math.round(pt*10)/10;body=terms(pt);
+   if(body.reduce((a,l)=>a+l.gap+pt*1.095,0)<=689||pt<=6.9)break;
+  }
+  page('TERMS & CONDITIONS');y=55;
+  for(const l of body){
+   if(y+l.gap+pt*1.095>745){page('TERMS CONTINUED');y=55}
+   y+=l.gap;text(l.v,31,y,pt,l.bold);y+=pt*1.095;
+  }
+  const count=pdf.bufferedPageRange().count;
+  for(let i=0;i<count;i++){
+   pdf.switchToPage(i);rule(750);
+   text((sign.print_copy?'PRINT COPY   /   ':'')+'AGREEMENT #'+id+'   /   Terms version '+sign.terms_version,30,756,7.5,false,muted);
+   end('Page '+(i+1)+' of '+count,582,756,7.5,false,muted);
+  }
   pdf.end();
  });
 }
