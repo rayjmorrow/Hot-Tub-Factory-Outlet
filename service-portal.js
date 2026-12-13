@@ -42,6 +42,45 @@ async function loadDashboard(){
   const box=$('#unmatchedServiceTexts');if(box)box.innerHTML=u.length?u.map(m=>`<div class="item"><b>${esc(m.from_number||'Unknown number')}</b><span>${esc(m.body||'(photo or attachment)')}</span><span class="muted">${dt(m.created_at)}</span></div>`).join(''):'<p class="muted">No unmatched service texts.</p>';
   await refreshServiceInbox(false).catch(()=>{});
 }
+async function spaBalancePanel(host,query){
+ if(!host)return;
+ const user=currentServiceUser;
+ if(!['owner','admin','sales','manager','service_manager'].includes(user?.role)){host.replaceChildren();return}
+ const container=document.createElement('div');host.replaceChildren(container);
+ container.className='card';container.style.margin='12px 0';container.textContent='Checking signed spa agreements…';
+ const valid=()=>container.isConnected&&user===currentServiceUser;
+ try{
+  const rows=await api('/crm/v1/operations/spa-balances?'+query);
+  if(!valid())return;
+  container.innerHTML='<div class="row between wrap"><strong>Signed spa agreements</strong><button type="button" class="secondary">Refresh balance</button></div>';
+  container.querySelector('button').onclick=()=>spaBalancePanel(host,query);
+  if(!rows.length)container.append('No matching signed agreement visible. Check Sales CRM before scheduling.');
+  for(const d of rows){
+   const box=document.createElement('div');box.style.cssText='padding:12px 0;border-top:1px solid #ccdce6;margin-top:10px';
+   box.innerHTML='<b>#'+esc(d.id)+' · '+esc(d.name)+' · '+esc(d.model)+'</b> '+esc(d.date)+'<p>Balance '+money(d.balance/100)+' · '+(d.balance===0?'Paid in full':d.covered?'Covered by completed financing':d.due>0?'Collect '+money(d.due/100)+' before delivery scheduling':'Verify financing before scheduling')+'</p>';
+   container.append(box);
+   if(d.due<100||d.covered)continue;
+   const status=document.createElement('p');status.setAttribute('role','status');
+   const controls=document.createElement('div');controls.className='row wrap';
+   for(const [channel,label,to] of [['sms','Text payment request',d.phone],['email','Email payment request',d.email]]){
+    if(!to)continue;
+    const btn=document.createElement('button');btn.type='button';btn.textContent=label;
+    btn.onclick=async()=>{
+     if(!valid()||!confirm('Request '+money(d.due/100)+' for '+d.name+' • agreement #'+d.id+' via '+to+'? This replaces any earlier unused link.'))return;
+     container.inert=true;status.textContent='Submitting request…';
+     try{
+      await api('/crm/v1/sales-drafts/'+d.id+'/payment-link',{method:'POST',body:JSON.stringify({operations:true,channel,destination:to,amount_cents:d.due,version:d.version})});
+      status.textContent='Request submitted to '+to+'. Refresh balance after payment before scheduling.';
+     }catch(e){status.textContent=e.message+' Verify the balance before retrying.'}
+     finally{container.inert=false}
+    };
+    controls.append(btn);
+   }
+   if(!controls.children.length)status.textContent='No saved email or mobile number. Check Sales CRM.';
+   box.append(controls,status);
+  }
+ }catch(e){if(valid())container.textContent='Unable to verify spa balance. Check Sales CRM before scheduling.'}
+}
 async function loadReceivables(){
   const panel=$('#receivablesPanel');if(!panel)return;
   try{
@@ -53,7 +92,8 @@ async function loadReceivables(){
       '<div class="stat"><b>'+money(x.sales_agreement_total)+'</b><span>Sales Agreements</span></div>'+
       '<div class="stat"><b>'+money(x.service_total)+'</b><span>Service Invoices</span></div>';
     const sa=$('#salesAgreementReceivables');
-    if(sa)sa.innerHTML=(x.sales_agreements||[]).map(a=>'<div class="item"><div class="row between wrap"><b>Agreement #'+esc(a.agreement_id)+'</b><span class="pill">'+money(a.balance)+'</span></div><span>'+esc(a.customer_name)+' · '+esc(a.phone||'')+'</span><span class="muted">'+esc([a.brand,a.model].filter(Boolean).join(' '))+' · Total '+money(a.total)+' · Paid '+money(a.paid)+'</span></div>').join('')||'<p class="muted">No signed sales agreements with a balance due.</p>';
+    if(sa)sa.innerHTML=(x.sales_agreements||[]).map(a=>'<div class="item"><div class="row between wrap"><b>Agreement #'+esc(a.agreement_id)+'</b><span class="pill">'+money(a.balance)+'</span></div><span>'+esc(a.customer_name)+' · '+esc(a.phone||'')+'</span><span class="muted">'+esc([a.brand,a.model].filter(Boolean).join(' '))+' · Total '+money(a.total)+' · Paid '+money(a.paid)+'</span><button type="button" class="secondary" data-spa-balance="'+esc(a.agreement_id)+'">Request payment</button><div data-spa-panel></div></div>').join('')||'<p class="muted">No signed sales agreements with a balance due.</p>';
+    if(sa)sa.querySelectorAll('[data-spa-balance]').forEach(btn=>btn.onclick=()=>spaBalancePanel(btn.nextElementSibling,'agreement='+btn.dataset.spaBalance));
     const si=$('#serviceInvoiceReceivables');
     if(si)si.innerHTML=(x.service_invoices||[]).map(i=>'<div class="item"><div class="row between wrap"><b>'+esc(i.invoice_number||('Invoice #'+i.id))+'</b><span class="pill">'+money(i.balance)+'</span></div><span>'+esc(i.customer_name||'')+' · '+esc(i.phone||'')+'</span><span class="muted">Total '+money(i.total_amount)+' · Paid '+money(i.amount_paid)+'</span></div>').join('')||'<p class="muted">No unpaid service invoices.</p>';
   }catch(e){
@@ -216,7 +256,8 @@ async function loadCustomer(id){
   const x=await api('/customers/'+id),c=x.customer;
   const unassigned=x.workOrders.filter(w=>!w.equipment_id);
   const emailCard=c.email?`<div class="card" style="margin-top:16px"><div class="service-message-head"><div><h3 style="margin:0">Email Conversation</h3><p class="muted" style="margin:.3rem 0 0">Emails sent here and customer replies are stored on this file · ${esc(c.email)}</p></div><button type="button" class="secondary" id="refreshServiceEmails">Refresh Emails</button></div><div class="service-conversation" id="serviceEmailConversation"><p class="muted">Loading emails…</p></div><div class="service-email-compose"><input id="serviceEmailSubject" placeholder="Subject" value="HTFO Service"><textarea id="serviceEmailBody" placeholder="Type an email to this customer…"></textarea><button type="button" id="sendServiceEmailBtn">Send Email</button></div><div class="muted" id="serviceEmailStatus"></div></div>`:`<div class="card" style="margin-top:16px"><h3 style="margin-top:0">Email Conversation</h3><p class="muted">No email address is on this customer file. Add an email address to enable email communication here.</p></div>`;
-  $('#customerDetail').innerHTML=`<div class="customer-toolbar row between wrap"><div><h2>${esc(customerName(c))}</h2><div>${esc(c.phone||'')} ${c.email?`· ${esc(c.email)}`:''}</div></div><div class="row wrap"><button class="secondary" id="addEquipmentBtn">+ Add Product</button><button class="secondary" id="customerDeliveryBtn">+ Schedule Delivery</button><button id="customerServiceBtn">+ Create Service Call</button>${['owner','admin'].includes(String(currentServiceUser?.role||'').toLowerCase())?'<button class="secondary" id="archiveCustomerBtn">Archive customer</button>':''}</div></div><div class="detail-grid"><div class="card"><h3>Customer Information</h3><p>${esc([c.street,c.street2,c.city,c.state,c.zip].filter(Boolean).join(', '))}</p>${c.notes?`<p>${esc(c.notes)}</p>`:''}<h3>Products / Equipment Owned</h3>${x.equipment.length?x.equipment.map(e=>productCard(e,x.workOrders.filter(w=>String(w.equipment_id)===String(e.id)))).join(''):'<p class="muted">No equipment recorded yet. Add the product once and its model, serial number and service history stay with this customer.</p>'}</div><div class="card"><h3>Complete Service History</h3>${x.workOrders.length?x.workOrders.map(workCard).join(''):'<p class="muted">No service calls yet.</p>'}${unassigned.length?`<p class="muted">${unassigned.length} service call(s) are not tied to a specific product.</p>`:''}<h3>Invoices</h3>${x.invoices.map(i=>`<div class="item"><b>${esc(i.invoice_number)}</b><span>${money(i.total_amount)} · ${esc(i.status)}</span><span class="muted">Paid ${money(i.amount_paid)} · Balance ${money(Number(i.total_amount)-Number(i.amount_paid))}</span><button type="button" class="secondary" data-service-payment-history="${i.id}">View payments / reconciliation</button><div data-service-payment-entries="${i.id}" class="muted"></div></div>`).join('')||'<p class="muted">No invoices yet.</p>'}</div></div><div class="card" style="margin-top:16px"><div class="service-message-head"><div><h3 style="margin:0">Service Text Conversation</h3><p class="muted" id="serviceMessageNumber" style="margin:.3rem 0 0">Service number pending activation</p></div><button type="button" class="secondary" id="refreshServiceMessages">Refresh Messages</button></div><div class="service-conversation" id="serviceConversation"><p class="muted">Loading messages…</p></div><div class="service-message-compose"><textarea id="serviceMessageBody" placeholder="Type a service text to this customer…"></textarea><button type="button" id="sendServiceMessageBtn">Send Text</button></div><div class="muted" id="serviceMessageStatus"></div></div>${emailCard}`;
+  $('#customerDetail').innerHTML=`<div class="customer-toolbar row between wrap"><div><h2>${esc(customerName(c))}</h2><div>${esc(c.phone||'')} ${c.email?`· ${esc(c.email)}`:''}</div></div><div class="row wrap"><button class="secondary" id="addEquipmentBtn">+ Add Product</button><button class="secondary" id="customerDeliveryBtn">+ Schedule Delivery</button><button id="customerServiceBtn">+ Create Service Call</button>${['owner','admin'].includes(String(currentServiceUser?.role||'').toLowerCase())?'<button class="secondary" id="archiveCustomerBtn">Archive customer</button>':''}</div></div><div id="customerSpaBalances"></div><div class="detail-grid"><div class="card"><h3>Customer Information</h3><p>${esc([c.street,c.street2,c.city,c.state,c.zip].filter(Boolean).join(', '))}</p>${c.notes?`<p>${esc(c.notes)}</p>`:''}<h3>Products / Equipment Owned</h3>${x.equipment.length?x.equipment.map(e=>productCard(e,x.workOrders.filter(w=>String(w.equipment_id)===String(e.id)))).join(''):'<p class="muted">No equipment recorded yet. Add the product once and its model, serial number and service history stay with this customer.</p>'}</div><div class="card"><h3>Complete Service History</h3>${x.workOrders.length?x.workOrders.map(workCard).join(''):'<p class="muted">No service calls yet.</p>'}${unassigned.length?`<p class="muted">${unassigned.length} service call(s) are not tied to a specific product.</p>`:''}<h3>Invoices</h3>${x.invoices.map(i=>`<div class="item"><b>${esc(i.invoice_number)}</b><span>${money(i.total_amount)} · ${esc(i.status)}</span><span class="muted">Paid ${money(i.amount_paid)} · Balance ${money(Number(i.total_amount)-Number(i.amount_paid))}</span><button type="button" class="secondary" data-service-payment-history="${i.id}">View payments / reconciliation</button><div data-service-payment-entries="${i.id}" class="muted"></div></div>`).join('')||'<p class="muted">No invoices yet.</p>'}</div></div><div class="card" style="margin-top:16px"><div class="service-message-head"><div><h3 style="margin:0">Service Text Conversation</h3><p class="muted" id="serviceMessageNumber" style="margin:.3rem 0 0">Service number pending activation</p></div><button type="button" class="secondary" id="refreshServiceMessages">Refresh Messages</button></div><div class="service-conversation" id="serviceConversation"><p class="muted">Loading messages…</p></div><div class="service-message-compose"><textarea id="serviceMessageBody" placeholder="Type a service text to this customer…"></textarea><button type="button" id="sendServiceMessageBtn">Send Text</button></div><div class="muted" id="serviceMessageStatus"></div></div>${emailCard}`;
+  spaBalancePanel($('#customerSpaBalances'),'customer='+c.id);
   if(['admin','owner','manager','service_manager'].includes(String(currentServiceUser?.role||'').toLowerCase())){
     try{window.mountServiceEvidence?.($('#customerDetail'),{customerId:c.id,token:()=>token})}catch(error){console.warn('Customer evidence panel unavailable',error)}
   }
@@ -263,6 +304,8 @@ function openEquipmentDialog(customerId){$('#equipmentForm').reset();$('#equipme
 $('#saveEquipment').onclick=async e=>{e.preventDefault();const button=$('#saveEquipment');button.disabled=true;try{const b=Object.fromEntries(new FormData($('#equipmentForm')));if(!b.customer_id)throw new Error('No customer selected');await api('/equipment',{method:'POST',body:JSON.stringify(b)});$('#equipmentDialog').close();await loadCustomer(b.customer_id)}catch(error){alert('Unable to save product: '+error.message)}finally{button.disabled=false}};
 async function loadWorkOrders(){const rows=await api('/work-orders');const scheduleList=$('#scheduleList'),workOrderList=$('#workOrderList');if(scheduleList)scheduleList.innerHTML=rows.map(workCard).join('')||'<p class="muted">No scheduled calls.</p>';if(workOrderList)workOrderList.innerHTML=rows.map(workCard).join('')||'<p class="muted">No work orders.</p>';return rows}
 async function populateWorkCustomerOrders(customerId){
+  const spaHost=$('#workSpaBalances');
+  if(spaHost){if(customerId)spaBalancePanel(spaHost,'customer='+customerId);else spaHost.replaceChildren()}
   const select=$('#workCustomerOrder');if(!select)return;
   select.innerHTML='<option value="">No existing order selected</option>';
   if(!customerId)return;
@@ -316,7 +359,7 @@ async function loadWorkDispatchResources(){
     if(current&&workDispatchResources.some(r=>r.name===current))sel.value=current;
   }catch(e){console.warn('Unable to load dispatch resources',e)}
 }
-async function openWorkDialog(customerId='',equipmentId='',jobType='service'){if(String(currentServiceUser?.role||'').toLowerCase()==='sales'){alert('Sales users can view service and delivery information but cannot schedule jobs.');return;}$('#workForm').reset();$('#workSaveStatus').textContent='';if($('#workPaymentGate'))$('#workPaymentGate').hidden=true;if($('#workPaymentLinkBox'))$('#workPaymentLinkBox').innerHTML='';workSelectedCustomerId=customerId?String(customerId):'';$('#workDialog').dataset.customerId=workSelectedCustomerId;$('#workCustomer').value=workSelectedCustomerId;$('#workSelectedCustomer').innerHTML='';$('#workCustomerMatches').innerHTML='';$('#workCustomerSearch').value='';await searchWorkCustomers('',customerId);if(customerId)await populateWorkEquipment(customerId,equipmentId);if(customerId)await populateWorkCustomerOrders(customerId);const type=$('#workForm [name="job_type"]');type.value=jobType==='delivery'?'delivery':'service';const delivery=type.value==='delivery';$('#workDialogTitle').textContent=delivery?'Schedule Delivery':'New Service Call';$('#workDescriptionLabel').textContent=delivery?'Delivery notes / items':'Customer complaint';$('#workDescription').placeholder=delivery?'Spa/model, accessories, access notes, special delivery instructions…':'Describe the service issue…';const assigned=$('#workForm [name="assigned_to"]');await loadWorkDispatchResources();if(delivery)assigned.value='Delivery';$('#saveWork').textContent=delivery?'Schedule Delivery':'Create Service Work Order';$('#workDialog').showModal()}
+async function openWorkDialog(customerId='',equipmentId='',jobType='service'){if(String(currentServiceUser?.role||'').toLowerCase()==='sales'){alert('Sales users can view service and delivery information but cannot schedule jobs.');return;}$('#workForm').reset();$('#workSaveStatus').textContent='';if($('#workPaymentGate'))$('#workPaymentGate').hidden=true;if($('#workPaymentLinkBox'))$('#workPaymentLinkBox').innerHTML='';workSelectedCustomerId=customerId?String(customerId):'';$('#workDialog').dataset.customerId=workSelectedCustomerId;$('#workCustomer').value=workSelectedCustomerId;$('#workSpaBalances')?.replaceChildren();$('#workSelectedCustomer').innerHTML='';$('#workCustomerMatches').innerHTML='';$('#workCustomerSearch').value='';await searchWorkCustomers('',customerId);if(customerId)await populateWorkEquipment(customerId,equipmentId);if(customerId)await populateWorkCustomerOrders(customerId);const type=$('#workForm [name="job_type"]');type.value=jobType==='delivery'?'delivery':'service';const delivery=type.value==='delivery';$('#workDialogTitle').textContent=delivery?'Schedule Delivery':'New Service Call';$('#workDescriptionLabel').textContent=delivery?'Delivery notes / items':'Customer complaint';$('#workDescription').placeholder=delivery?'Spa/model, accessories, access notes, special delivery instructions…':'Describe the service issue…';const assigned=$('#workForm [name="assigned_to"]');await loadWorkDispatchResources();if(delivery)assigned.value='Delivery';$('#saveWork').textContent=delivery?'Schedule Delivery':'Create Service Work Order';$('#workDialog').showModal()}
 $('#newWorkOrderBtn').onclick=()=>openWorkDialog('','','service');const newDeliveryBtn=$('#newDeliveryBtn');if(newDeliveryBtn)newDeliveryBtn.onclick=()=>openWorkDialog('','','delivery');const orderLinkLabel=$('#workOrderLinkLabel');if(orderLinkLabel)orderLinkLabel.hidden=false;const jobTypeSelect=$('#workForm [name="job_type"]');if(jobTypeSelect)jobTypeSelect.onchange=()=>{const delivery=jobTypeSelect.value==='delivery';$('#workDialogTitle').textContent=delivery?'Schedule Delivery':'New Service Call';$('#workDescriptionLabel').textContent=delivery?'Delivery notes / items':'Customer complaint';$('#saveWork').textContent=delivery?'Schedule Delivery':'Create Service Work Order';if(delivery)$('#workForm [name="assigned_to"]').value='Delivery';else if($('#workForm [name="assigned_to"]').value==='Delivery')$('#workForm [name="assigned_to"]').value=''};
 
 const workSendCardAuth=$('#workSendCardAuth');
@@ -380,7 +423,7 @@ if(cancelWork)cancelWork.onclick=e=>{
   const dialog=$('#workDialog');
   if(dialog?.open)dialog.close();
   $('#workForm')?.reset();
-  workSelectedCustomerId='';
+  $('#workSpaBalances')?.replaceChildren();workSelectedCustomerId='';
   if(dialog)dialog.dataset.customerId='';
   const status=$('#workSaveStatus');if(status)status.textContent='';
 };
