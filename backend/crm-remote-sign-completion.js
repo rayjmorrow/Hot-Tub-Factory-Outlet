@@ -29,7 +29,8 @@ export function remoteSigningCompletion({q,ensureExecutedContracts,validateSales
    const png=signatureImage(req.body.signature,'Customer');await ensureExecutedContracts();
    await ensure();
    await requireAgreementReservation(q,rec.draft_id,d.spa);
-   const pdf=await signedPdf(d,rec.draft_id,{customer_name:name,salesperson_name:rec.staff_name,customer_png:png,salesperson_png:rec.staff_signature,terms_text:t,terms_version:v});
+   const executedAt=new Date();
+   const pdf=await signedPdf(d,rec.draft_id,{executed_at:executedAt,customer_name:name,salesperson_name:rec.staff_name,customer_png:png,salesperson_png:rec.staff_signature,terms_text:t,terms_version:v});
    await transaction(async run=>{
     const draft=(await run('SELECT version FROM crm_sales_drafts WHERE id=$1 FOR UPDATE',[rec.draft_id])).rows[0];
     if(draft?.version!==rec.current_version)throw Error('Agreement changed before signing. Request an updated link.');
@@ -52,8 +53,8 @@ export function remoteSigningCompletion({q,ensureExecutedContracts,validateSales
        [id,d.customer.first_name,d.customer.last_name,d.customer.email,d.customer.phone,JSON.stringify({remote_agreement:rec.draft_id}),d.spa.brand,d.spa.model,rec.staff_name,d.location]);
      }
     }
-    await run(`INSERT INTO crm_sales_executed_contracts(draft_id,submission_id,customer_email,salesperson_email,executed_document,customer_name,salesperson_name,customer_signature,salesperson_signature,terms_text,terms_version,pdf_data,pdf_sha256)
-     VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13)`,[rec.draft_id,id,d.customer.email,rec.staff_email,JSON.stringify(d),name,rec.staff_name,png,rec.staff_signature,t,v,pdf,sha(pdf)]);
+    await run(`INSERT INTO crm_sales_executed_contracts(draft_id,submission_id,customer_email,salesperson_email,executed_document,customer_name,salesperson_name,customer_signature,salesperson_signature,terms_text,terms_version,pdf_data,pdf_sha256,executed_at)
+     VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,[rec.draft_id,id,d.customer.email,rec.staff_email,JSON.stringify(d),name,rec.staff_name,png,rec.staff_signature,t,v,pdf,sha(pdf),executedAt]);
    });
    let emailCopiesPending=false;
    for(const [column,to,recipient] of [['sent_customer_at',d.customer.email,name],['sent_salesperson_at',rec.staff_email,rec.staff_name],['sent_owner_at','ray@hottubfactoryoutlet.com','HTFO Owner']]){
