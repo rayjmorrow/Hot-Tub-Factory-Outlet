@@ -74,7 +74,10 @@ textarea{min-height:100px;resize:vertical}.btn{border:0;border-radius:9px;paddin
 
 <script>
 const API='https://htfo-service-operations.onrender.com/api/service',stages=['New Lead','Attempted Contact','Two Way Conversation','Appointment Set','Showroom Visit','Quoted','Won','Lost'],$=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const selectedLeads=new Set();let campaignMode='filtered';
+const selectedLeads=new Set();let campaignMode='filtered',smsCampaignBusy=false;
+const smsBatches=ids=>Array.from({length:Math.ceil(ids.length/250)},(_,i)=>ids.slice(i*250,i*250+250));
+const smsPhoneKey=p=>String(p||'').replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');
+window.addEventListener('beforeunload',e=>{if(smsCampaignBusy){e.preventDefault();e.returnValue='';}});
 let token=localStorage.getItem('htfo_crm_token')||'',user=null,leads=[],current=null,currentDetail=null,staff=[],campaignReady=[],smsPollTimer=null,conversationPollTimer=null,crmMode='leads',emailCampaigns=[],emailStatsData=null,emailStatsFilter='all';
 async function api(path,opts={}){const r=await fetch(API+path,{...opts,headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`,...(opts.headers||{})}}),j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||`Request failed (${r.status})`);return j}
 function showLogin(msg=''){conversationLoadVersion++;contactLoadVersion++;conversationRows=[];expandedThreads.clear();threadCache.clear();threadRequests.clear();clearInterval(smsPollTimer);clearInterval(conversationPollTimer);$('#conversationFeed').innerHTML='';token='';localStorage.removeItem('htfo_crm_token');$('#app').style.display='none';$('#login').style.display='grid';$('#loginError').textContent=msg}
@@ -400,15 +403,20 @@ function refreshCampaignAudience(){
 $('#campaignBtn').onclick=()=>{campaignMode='filtered';$('#campaignWrap').classList.add('show');refreshCampaignAudience()};
 $('#campaignChannel').onchange=refreshCampaignAudience;
 $('#closeCampaign').onclick=()=>$('#campaignWrap').classList.remove('show');
-$('#campaignWrap').onclick=e=>{if(e.target===$('#campaignWrap'))$('#campaignWrap').classList.remove('show')};
+$('#campaignWrap').onclick=e=>{if(!smsCampaignBusy&&e.target===$('#campaignWrap'))$('#campaignWrap').classList.remove('show')};
 $('#previewCampaign').onclick=async()=>{
   const channel=$('#campaignChannel').value,rows=campaignAudience(),template=$('#campaignTemplate').value.trim(),subject=$('#campaignSubject').value.trim();
   if(!rows.length||!template||(channel==='email'&&!subject))return;
+  if(smsCampaignBusy)return;
+  campaignReady=[];$('#sendCampaign').disabled=true;
   $('#campaignStatus').textContent='Building preview…';
   try{
     if(channel==='sms'){
-      const p=await api('/crm/campaigns/sms/preview',{method:'POST',body:JSON.stringify({submission_ids:rows.map(x=>x.submission_id),template})});
-      campaignReady=p.recipients.filter(r=>r.phone&&!r.suppressed).map(r=>r.submission_id);$('#sendCampaign').disabled=!campaignReady.length;$('#campaignStatus').textContent=`${p.sendable} sendable · ${p.suppressed} suppressed`;
+      const recipients=[],seen=new Set(),batches=smsBatches([...new Set(rows.map(x=>x.submission_id))]);
+      for(const ids of batches){const part=await api('/crm/campaigns/sms/preview',{method:'POST',body:JSON.stringify({submission_ids:ids,template})});for(const r of part.recipients){const key=smsPhoneKey(r.phone);if(key&&!r.suppressed){if(seen.has(key)){r.suppressed=true;r.reason='Duplicate phone number'}else seen.add(key)}recipients.push(r)}}
+      if($('#campaignChannel').value!==channel||$('#campaignTemplate').value.trim()!==template)return;
+      const p={recipients,sendable:recipients.filter(r=>r.phone&&!r.suppressed).length,suppressed:recipients.filter(r=>!r.phone||r.suppressed).length};
+      campaignReady=p.recipients.filter(r=>r.phone&&!r.suppressed).map(r=>r.submission_id);$('#sendCampaign').disabled=!campaignReady.length;$('#campaignStatus').textContent=`${p.sendable} sendable · ${p.suppressed} suppressed · ${Math.ceil(p.sendable/250)} automatic batches`;
       $('#campaignPreview').innerHTML=p.recipients.map(r=>`<div class="event ${r.suppressed?'note':'sms-out'}"><div class="when">${esc(r.name||r.phone)} · ${r.suppressed?esc(r.reason||'Suppressed'):'Ready'}</div><pre>${esc(r.body)}</pre></div>`).join('')||'<div class="empty">No recipients.</div>';
     }else{
       const p=await api('/crm/v1/campaigns/email/preview',{method:'POST',body:JSON.stringify({submission_ids:rows.map(x=>x.submission_id),subject,template})});
@@ -424,12 +432,22 @@ $('#previewCampaign').onclick=async()=>{
 };
 $('#sendCampaign').onclick=async()=>{
   const channel=$('#campaignChannel').value,template=$('#campaignTemplate').value.trim(),subject=$('#campaignSubject').value.trim();
-  if(!campaignReady.length||!template||(channel==='email'&&!subject))return;
-  if(!confirm('Send this personalized '+(channel==='email'?'email':'SMS')+' to '+campaignReady.length+' recipients?'))return;
+  if(smsCampaignBusy||!campaignReady.length||!template||(channel==='email'&&!subject))return;
+  if(!confirm('Send this personalized '+(channel==='email'?'email':'SMS')+' to '+campaignReady.length+' recipients?'+(channel==='sms'?' The system will send batches automatically. Confirm all recipients have consented to this text. Keep this tab open until complete.':'')))return;
   $('#campaignStatus').textContent='Sending…';$('#sendCampaign').disabled=true;
   try{
     const path=channel==='email'?'/crm/v1/campaigns/email/send':'/crm/v1/campaigns/sms/send';
     const payload={submission_ids:campaignReady,template,confirm:'SEND'};if(channel==='email'){payload.subject=subject;payload.request_id=campaignRequestId;payload.tracking_test=!$('#campaignTrackingTestLabel').hidden&&$('#campaignTrackingTest').checked}
+    if(channel==='sms'){
+      const batches=smsBatches([...new Set(campaignReady)]);campaignReady=[];smsCampaignBusy=true;
+      let sent=0,suppressed=0,failed=0,completed=0;
+      const controls=['campaignChannel','campaignTemplate','previewCampaign','closeCampaign','campaignBtn'].map(id=>$( '#'+id));controls.forEach(el=>el.disabled=true);
+      try{for(const ids of batches){$('#campaignStatus').textContent=`Sending batch ${completed+1} of ${batches.length} · ${sent} accepted so far. Keep this tab open.`;const r=await api(path,{method:'POST',body:JSON.stringify({...payload,submission_ids:ids})});sent+=Number(r.sent)||0;suppressed+=Number(r.suppressed)||0;failed+=Number(r.failed)||0;completed++;if(Number(r.total)!==ids.length)throw Error('Audience changed during sending.');}
+      $('#campaignStatus').textContent=`Completed ${completed} batches · ${sent} accepted · ${suppressed} suppressed · ${failed} failed`;
+      }catch(e){$('#campaignStatus').textContent=`Stopped after ${completed} of ${batches.length} batches · ${sent} confirmed accepted · ${suppressed} suppressed · ${failed} failed. The interrupted batch may be partially sent. Do not resend the full audience; check message history first. ${e.message}`;}
+      finally{smsCampaignBusy=false;controls.forEach(el=>el.disabled=false);$('#sendCampaign').disabled=true;}
+      return;
+    }
     const r=await api(path,{method:'POST',body:JSON.stringify(payload)});
     $('#campaignStatus').textContent=channel==='email'?`Campaign queued for ${r.total} recipients. Open Email Blasts to check progress.`:`Sent ${r.sent} · Suppressed ${r.suppressed} · Failed ${r.failed}`;
     if(channel==='email'){campaignReady=[];campaignRequestId=null}
