@@ -11,11 +11,20 @@ export async function renderProfessionalSignedAgreement(d,id,sign){
   const end=(value,x,y,size=9,bold=false,color=ink)=>text(value,x-font(size,bold).widthOfString(value),y,size,bold,color);
   const rule=y=>pdf.moveTo(30,y).lineTo(582,y).lineWidth(.6).strokeColor(line).stroke();
   const stamp=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'}).format(new Date(sign.executed_at??Date.now()));
-  function page(label){
+  function page(label,contact=false){
    pdf.addPage();
-   text('HOT TUB FACTORY OUTLET',30,26,14,true,blue);
-   end(label+'   /   #'+id,582,29,10,true);
-   rule(48);
+   text('HOT TUB FACTORY OUTLET',30,contact?17:26,14,true,blue);
+   end(label+'   /   INVOICE #'+id,582,contact?20:29,10,true);
+   if(contact){
+    text('Monroeville',30,38,8.5,true,blue);
+    text('4680 Old William Penn Hwy, Suite 205',30,49,8.5);
+    text('Monroeville, PA 15146',30,60,8.5);
+    text('Wexford',265,38,8.5,true,blue);
+    text('10269 Perry Highway',265,49,8.5);
+    text('Wexford, PA 15090',265,60,8.5);
+    end('412-326-0361',582,48,13,true,blue);
+   }
+   rule(contact?74:48);
   }
   function wrap(value,width,size,bold=false){
    const f=font(size,bold),out=[];
@@ -87,10 +96,10 @@ export async function renderProfessionalSignedAgreement(d,id,sign){
   let size=10,lines;
   for(;size>=8;size-=.25){
    lines=layout(size);
-   if(lines.reduce((a,v)=>a+v.h,0)<=bottom-58||size===8)break;
+   if(lines.reduce((a,v)=>a+v.h,0)<=bottom-82||size===8)break;
   }
-  page('SIGNED AGREEMENT');
-  let y=57;
+  page('SIGNED SALES AGREEMENT',true);
+  let y=81;
   for(const l of lines){
    if(y+l.h>bottom){page('AGREEMENT CONTINUED');y=57}
    if(l.band){
@@ -139,7 +148,7 @@ export async function renderProfessionalSignedAgreement(d,id,sign){
   const count=pdf.bufferedPageRange().count;
   for(let i=0;i<count;i++){
    pdf.switchToPage(i);rule(750);
-   text((sign.print_copy?'PRINT COPY   /   ':'')+'AGREEMENT #'+id+'   /   Terms version '+sign.terms_version,30,756,7.5,false,muted);
+   text((sign.print_copy?'PRINT COPY   /   ':'')+'INVOICE #'+id+'   /   Terms version '+sign.terms_version,30,756,7.5,false,muted);
    end('Page '+(i+1)+' of '+count,582,756,7.5,false,muted);
   }
   pdf.end();
