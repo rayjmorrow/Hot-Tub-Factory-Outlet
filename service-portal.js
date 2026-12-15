@@ -59,6 +59,25 @@ async function spaBalancePanel(host,query){
    const box=document.createElement('div');box.style.cssText='padding:12px 0;border-top:1px solid #ccdce6;margin-top:10px';
    box.innerHTML='<b>#'+esc(d.id)+' · '+esc(d.name)+' · '+esc(d.model)+'</b> '+esc(d.date)+'<p>Balance '+money(d.balance/100)+' · '+(d.balance===0?'Paid in full':d.covered?'Covered by completed financing':d.due>0?'Collect '+money(d.due/100)+' before delivery scheduling':'Verify financing before scheduling')+'</p>';
    container.append(box);
+   const view=document.createElement('button');
+   view.type='button';view.className='secondary';view.textContent='View signed contract (PDF)';
+   view.onclick=async()=>{
+    const tab=window.open('','_blank');
+    if(tab)tab.opener=null;
+    view.disabled=true;
+    try{
+     const response=await fetch(API+'/crm/v1/sales-drafts/'+encodeURIComponent(d.id)+'/executed-pdf',{headers:{Authorization:'Bearer '+token},cache:'no-store'});
+     if(!response.ok||!response.headers.get('content-type')?.includes('application/pdf'))throw Error();
+     const pdf=await response.blob();
+     if(!valid()){tab?.close();return}
+     const url=URL.createObjectURL(pdf);
+     if(tab&&!tab.closed)tab.location.replace(url);
+     else{const a=document.createElement('a');a.href=url;a.download='HTFO-Signed-'+d.id+'.pdf';a.click()}
+     setTimeout(()=>URL.revokeObjectURL(url),120000);
+    }catch{tab?.close();alert('Unable to open the signed contract. Refresh the customer or check your access.')}
+    finally{view.disabled=false}
+   };
+   box.append(view);
    if(d.due<100||d.covered)continue;
    const status=document.createElement('p');status.setAttribute('role','status');
    const controls=document.createElement('div');controls.className='row wrap';
