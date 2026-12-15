@@ -35,7 +35,69 @@ export function ensureCrmSchema(){
 }
 const ensure=ensureCrmSchema;
 
+async function syncSignedCustomers(){
+ await ensureSalesDrafts();
+ await ensureExecutedContracts();
+ await q(`CREATE TABLE IF NOT EXISTS crm_signed_customer_links(
+ draft_id bigint PRIMARY KEY REFERENCES crm_sales_drafts(id),
+ customer_id bigint NOT NULL REFERENCES service_customers(id)
+);
+CREATE OR REPLACE FUNCTION htfo_link_signed_customer(sale bigint, person jsonb) RETURNS text LANGUAGE plpgsql AS $
+DECLARE
+ f text:=nullif(trim(person->>'first_name'),'');
+ l text:=nullif(trim(person->>'last_name'),'');
+ mail text:=nullif(lower(trim(person->>'email')),'');
+ tel text:=right(regexp_replace(person->>'phone','[^0-9]','','g'),10);
+ cid bigint;
+ matches integer;
+ outcome text:='matched';
+BEGIN
+ IF f IS NULL OR l IS NULL OR (mail IS NULL AND coalesce(length(tel),0)<10) THEN RETURN 'missing_contact'; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(lower(f||' '||l),487));
+ IF EXISTS(SELECT FROM crm_signed_customer_links WHERE draft_id=sale) THEN RETURN 'linked'; END IF;
+ SELECT count(*),min(id) FILTER(WHERE active AND archived_at IS NULL) INTO matches,cid
+ FROM service_customers WHERE lower(trim(first_name))=lower(f) AND lower(trim(last_name))=lower(l)
+ AND (lower(trim(email))=mail OR (length(tel)=10 AND right(regexp_replace(phone,'[^0-9]','','g'),10)=tel));
+ IF matches>1 OR (matches=1 AND cid IS NULL) THEN RETURN 'review'; END IF;
+ IF matches=0 THEN
+  INSERT INTO service_customers(first_name,last_name,email,phone,street,city,state,zip,source)
+  VALUES(f,l,mail,person->>'phone',person->>'street',person->>'city',person->>'state',person->>'zip','signed_spa_agreement') RETURNING id INTO cid;
+  outcome:='created';
+ END IF;
+ INSERT INTO crm_signed_customer_links VALUES(sale,cid);
+ RETURN outcome;
+END $;
+CREATE OR REPLACE FUNCTION htfo_after_spa_signature() RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+ IF EXISTS(SELECT FROM crm_sales_drafts WHERE id=NEW.draft_id AND archived_at IS NULL) THEN
+  PERFORM htfo_link_signed_customer(NEW.draft_id,NEW.executed_document->'customer');
+ END IF;
+ RETURN NEW;
+EXCEPTION WHEN OTHERS THEN
+ RAISE WARNING 'Signed customer sync deferred: %',SQLSTATE;
+ RETURN NEW;
+END $;
+DROP TRIGGER IF EXISTS htfo_spa_signature ON crm_sales_executed_contracts;
+CREATE TRIGGER htfo_spa_signature AFTER INSERT ON crm_sales_executed_contracts
+ FOR EACH ROW EXECUTE FUNCTION htfo_after_spa_signature();`);
+ const changes=await q(`SELECT outcome,count(*)::int AS total FROM (
+ SELECT htfo_link_signed_customer(e.draft_id,e.executed_document->'customer') AS outcome
+ FROM crm_sales_executed_contracts e JOIN crm_sales_drafts d ON d.id=e.draft_id
+ WHERE d.archived_at IS NULL ORDER BY e.executed_at DESC
+) s GROUP BY outcome`);
+ const check=await q(`SELECT count(*)::int AS signed,count(c.id)::int AS searchable,
+ count(c.id) FILTER(WHERE octet_length(e.pdf_data)>0)::int AS with_pdf
+ FROM crm_sales_executed_contracts e JOIN crm_sales_drafts d ON d.id=e.draft_id
+ LEFT JOIN crm_signed_customer_links m ON m.draft_id=d.id
+ LEFT JOIN service_customers c ON c.id=m.customer_id AND c.active AND c.archived_at IS NULL
+ AND lower(trim(c.first_name))=lower(trim(d.document->'customer'->>'first_name'))
+ AND lower(trim(c.last_name))=lower(trim(d.document->'customer'->>'last_name'))
+ WHERE d.archived_at IS NULL`);
+ console.log('Signed spa customer sync',JSON.stringify({changes:changes.rows,...check.rows[0]}));
+}
+
 async function initializeCrmSchema(){
+  await syncSignedCustomers().catch(e=>console.error('Signed spa customer sync failed',e.code));
   await q(`ALTER TABLE crm_website_leads ADD COLUMN IF NOT EXISTS product_interest TEXT;
     ALTER TABLE crm_website_leads ADD COLUMN IF NOT EXISTS brand_interest TEXT;
     ALTER TABLE crm_website_leads ADD COLUMN IF NOT EXISTS model_interest TEXT;
@@ -605,7 +667,10 @@ router.get('/crm/v1/sales-drafts/:id/executed-pdf',...guard,salesIdentity,async(
   await ensureExecutedContracts();
   const row=(await q('SELECT c.pdf_data,c.executed_document,c.executed_at,c.customer_signature,c.salesperson_signature,c.customer_name,c.salesperson_name,c.terms_text,c.terms_version,d.owner_user_id FROM crm_sales_executed_contracts c JOIN crm_sales_drafts d ON d.id=c.draft_id WHERE c.draft_id=$1',[req.params.id])).rows[0];
   if(!row)return res.status(404).json({error:'Executed contract not found'});
-  if(!salesAdmin(req)&&String(row.owner_user_id)!==String(req.user.sub))return res.status(403).json({error:'Not authorized'});
+  if(!salesAdmin(req)&&String(row.owner_user_id)!==String(req.user.sub)){
+   if(!mayRequestAcrossSales(req)||!(await q('SELECT 1 FROM crm_sales_drafts WHERE id=$1 AND archived_at IS NULL',[req.params.id])).rowCount)return res.status(403).json({error:'Not authorized'});
+  }
+  res.set('Cache-Control','private, no-store');
   if(req.query.print==='duplex'){
    if(!row.executed_at||!row.terms_text||!row.customer_signature||!row.salesperson_signature)return res.status(409).json({error:'Print copy unavailable. Download the original PDF.'});
    const printable=await signedPdf(row.executed_document,req.params.id,{
@@ -1037,7 +1102,8 @@ router.get('/crm/v1/operations/spa-balances',...guard,salesIdentity,ledgerHandle
  JOIN crm_sales_executed_contracts e ON e.draft_id=d.id
  WHERE d.archived_at IS NULL AND ($1::boolean OR d.owner_user_id=$2)
  AND ($3::bigint=d.id OR EXISTS(
- SELECT 1 FROM service_customers c WHERE c.id=$4 AND c.archived_at IS NULL
+ SELECT 1 FROM service_customers c WHERE c.id=$4 AND c.active AND c.archived_at IS NULL
+ AND EXISTS(SELECT FROM crm_signed_customer_links m WHERE m.draft_id=d.id AND m.customer_id=c.id)
  AND lower(trim(c.first_name))=lower(trim(d.document->'customer'->>'first_name'))
  AND lower(trim(c.last_name))=lower(trim(d.document->'customer'->>'last_name'))
  AND ((trim(c.email)<>'' AND lower(trim(c.email))=lower(trim(d.document->'customer'->>'email')))
