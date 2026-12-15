@@ -57,16 +57,19 @@ async function spaBalancePanel(host,query){
   if(!rows.length)container.append('No matching signed agreement visible. Check Sales CRM before scheduling.');
   for(const d of rows){
    const box=document.createElement('div');box.style.cssText='padding:12px 0;border-top:1px solid #ccdce6;margin-top:10px';
-   box.innerHTML='<b>#'+esc(d.id)+' · '+esc(d.name)+' · '+esc(d.model)+'</b> '+esc(d.date)+'<p>Balance '+money(d.balance/100)+' · '+(d.balance===0?'Paid in full':d.covered?'Covered by completed financing':d.due>0?'Collect '+money(d.due/100)+' before delivery scheduling':'Verify financing before scheduling')+'</p>';
+   box.innerHTML='<b>Invoice #'+esc(d.invoice_number||d.id)+' · '+esc(d.name)+' · '+esc(d.model)+'</b> '+esc(d.date)+'<p>Balance '+money(d.balance/100)+' · '+(d.balance===0?'Paid in full':d.covered?'Covered by completed financing':d.due>0?'Collect '+money(d.due/100)+' before delivery scheduling':'Verify financing before scheduling')+'</p>';
    container.append(box);
    const view=document.createElement('button');
    view.type='button';view.className='secondary';view.textContent='View signed contract (PDF)';
-   view.onclick=async()=>{
+   const original=view.cloneNode(false);
+   original.textContent='Original signed PDF';
+   view.textContent='Print agreement with invoice #';
+   for(const btn of [view,original])btn.onclick=async()=>{
     const tab=window.open('','_blank');
     if(tab)tab.opener=null;
-    view.disabled=true;
+    btn.disabled=true;
     try{
-     const response=await fetch(API+'/crm/v1/sales-drafts/'+encodeURIComponent(d.id)+'/executed-pdf',{headers:{Authorization:'Bearer '+token},cache:'no-store'});
+     const response=await fetch(API+'/crm/v1/sales-drafts/'+encodeURIComponent(d.id)+'/executed-pdf'+(btn===view?'?print=duplex':''),{headers:{Authorization:'Bearer '+token},cache:'no-store'});
      if(!response.ok||!response.headers.get('content-type')?.includes('application/pdf'))throw Error();
      const pdf=await response.blob();
      if(!valid()){tab?.close();return}
@@ -75,9 +78,9 @@ async function spaBalancePanel(host,query){
      else{const a=document.createElement('a');a.href=url;a.download='HTFO-Signed-'+d.id+'.pdf';a.click()}
      setTimeout(()=>URL.revokeObjectURL(url),120000);
     }catch{tab?.close();alert('Unable to open the signed contract. Refresh the customer or check your access.')}
-    finally{view.disabled=false}
+    finally{btn.disabled=false}
    };
-   box.append(view);
+   box.append(view,' ',original);
    if(d.due<100||d.covered)continue;
    const status=document.createElement('p');status.setAttribute('role','status');
    const controls=document.createElement('div');controls.className='row wrap';
@@ -85,7 +88,7 @@ async function spaBalancePanel(host,query){
     if(!to)continue;
     const btn=document.createElement('button');btn.type='button';btn.textContent=label;
     btn.onclick=async()=>{
-     if(!valid()||!confirm('Request '+money(d.due/100)+' for '+d.name+' • agreement #'+d.id+' via '+to+'? This replaces any earlier unused link.'))return;
+     if(!valid()||!confirm('Request '+money(d.due/100)+' for '+d.name+' • invoice #'+(d.invoice_number||d.id)+' via '+to+'? This replaces any earlier unused link.'))return;
      container.inert=true;status.textContent='Submitting request…';
      try{
       await api('/crm/v1/sales-drafts/'+d.id+'/payment-link',{method:'POST',body:JSON.stringify({operations:true,channel,destination:to,amount_cents:d.due,version:d.version})});
@@ -465,7 +468,7 @@ async function loadSalesOrderLog(){
     body.innerHTML=rows.length?rows.map(x=>{
       const extras=[x.manufacturer_add_ons,x.accessories].filter(Boolean).join('; ');
       return '<tr>'+
-        '<td><b>#'+esc(x.agreement_id)+'</b><div class="muted">'+esc(x.sale_date||'')+'</div></td>'+
+        '<td><b>Invoice #'+esc(x.invoice_number||x.agreement_id)+'</b><div class="muted">'+esc(x.sale_date||'')+'</div></td>'+
         '<td>'+esc(x.customer_name||'')+'<div class="muted">'+esc(x.customer_phone||'')+'</div></td>'+
         '<td>'+esc(x.salesperson||'')+'</td>'+
         '<td><b>'+esc([x.brand,x.model].filter(Boolean).join(' '))+'</b><div class="muted">'+esc(x.year||'')+'</div></td>'+
