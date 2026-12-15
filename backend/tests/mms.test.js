@@ -155,6 +155,15 @@ INSERT INTO crm_website_leads(submission_id,phone) VALUES('1','2025550113'),('2'
     await processMms();
     const files = await (await call(p)).json();
     assert.equal(files.length, 4);
+    if (d === 'sales') {
+      await db.exec('UPDATE crm_sms_messages SET lead_submission_id=NULL');
+      assert.equal((await (await call(p)).json()).length, 4);
+      await db.exec(
+        "INSERT INTO crm_website_leads(submission_id,phone) VALUES('duplicate','2025550113')",
+      );
+      assert.equal((await (await call(p)).json()).length, 0);
+      await db.exec("UPDATE crm_sms_messages SET lead_submission_id='1'");
+    }
     const file = '/' + files[0].id;
     assert.equal((await call(prefix + '2' + file)).status, 404);
     assert.deepEqual(

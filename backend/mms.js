@@ -226,13 +226,11 @@ const wrap = (fn) => async (req, res, next) => {
   try {
     await fn(req, res, next);
   } catch (e) {
-    res
-      .status(e.publicStatus || 500)
-      .json({
-        error: e.publicStatus
-          ? e.message
-          : 'Photo storage unavailable. Refresh before retrying.',
-      });
+    res.status(e.publicStatus || 500).json({
+      error: e.publicStatus
+        ? e.message
+        : 'Photo storage unavailable. Refresh before retrying.',
+    });
   }
 };
 function serve(res, file, small = false) {
@@ -310,7 +308,18 @@ export const access = wrap(async (req, res, next) => {
 router.use('/:dept(service|sales)/:id', access);
 function scope(d) {
   const [table, col] = config[d];
-  return `FROM htfo_mms a JOIN ${table} m ON m.twilio_sid=a.message_sid WHERE a.department=$1 AND m.${col}=$2 AND (m.from_number=$3 OR m.to_number=$3)`;
+  // A historical SMS may predate lead assignment. Never override an explicit
+  // link or guess between multiple leads sharing the same phone number.
+  const match =
+    d === 'sales'
+      ? `OR (m.lead_submission_id IS NULL AND $2=(
+    SELECT min(l.submission_id) FROM crm_website_leads l
+    WHERE l.deleted_at IS NULL AND right(regexp_replace(l.phone,'[^0-9]','','g'),10)=
+    right(regexp_replace(CASE WHEN m.direction LIKE 'inbound%' THEN m.from_number ELSE m.to_number END,'[^0-9]','','g'),10)
+    AND length(regexp_replace(l.phone,'[^0-9]','','g')) BETWEEN 10 AND 11
+    HAVING count(*)=1))`
+      : '';
+  return `FROM htfo_mms a JOIN ${table} m ON m.twilio_sid=a.message_sid WHERE a.department=$1 AND (m.${col}=$2 ${match}) AND (m.from_number=$3 OR m.to_number=$3)`;
 }
 router.get(
   '/:dept(service|sales)/:id',

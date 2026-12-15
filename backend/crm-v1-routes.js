@@ -895,9 +895,12 @@ function conversationThreadCte(detail=false){const contacts=detail?`key_contacts
  ) l ON true
  )`}
 router.get('/crm/v1/conversation-threads',...guard,async(req,res)=>{try{await ensureThreadSchema();const days=Math.min(365,Math.max(1,Number(req.query.days)||30)),limit=Math.min(500,Math.max(1,Number(req.query.limit)||300));
- const channel=['sms','email'].includes(req.query.channel)?req.query.channel:'all',direction=['inbound','outbound'].includes(req.query.direction)?req.query.direction:'all',term=String(req.query.q||'').trim().slice(0,300);
+ const photos=req.query.channel==='photos';
+ const channel=photos?'sms':['sms','email'].includes(req.query.channel)?req.query.channel:'all',direction=['inbound','outbound'].includes(req.query.direction)?req.query.direction:'all',term=String(req.query.q||'').trim().slice(0,300);
  const cutoff=new Date(Date.now()-days*86400000).toISOString();const rows=(await q(conversationThreadCte()+`, filtered AS (
- SELECT * FROM resolved WHERE ($2='all' OR channel=$2) AND ($3='all' OR CASE WHEN $3='inbound' THEN lower(coalesce(direction,'')) LIKE 'inbound%' ELSE lower(coalesce(direction,'')) NOT LIKE 'inbound%' END)
+ SELECT * FROM resolved WHERE ($2='all' OR channel=$2)
+ ${photos?`AND EXISTS (SELECT 1 FROM htfo_mms a JOIN crm_sms_messages msg ON msg.twilio_sid=a.message_sid
+ WHERE a.department='sales' AND msg.id::text=resolved.message_id)`:''} AND ($3='all' OR CASE WHEN $3='inbound' THEN lower(coalesce(direction,'')) LIKE 'inbound%' ELSE lower(coalesce(direction,'')) NOT LIKE 'inbound%' END)
  AND ($4::text IS NULL OR concat_ws(' ',first_name,last_name,phone,email,peer,subject,body,assigned_to) ILIKE $4)
  ), ranked AS (
  SELECT *,row_number() OVER(PARTITION BY thread_key ORDER BY occurred_at DESC,channel,message_id DESC) rn,

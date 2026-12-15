@@ -164,6 +164,12 @@ const mms = (() => {
         );
         if (!matches.length) continue;
         node.replaceChildren();
+        if (['failed', 'undelivered'].includes(matches[0].status)) {
+          const warning = document.createElement('p');
+          warning.textContent =
+            'Photo delivery failed. Check the number, opt-out status and carrier restrictions before retrying.';
+          node.append(warning);
+        }
         for (const f of matches) {
           const path = base + '/' + f.id,
             btn = document.createElement('button'),
