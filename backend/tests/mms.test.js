@@ -155,6 +155,12 @@ INSERT INTO crm_website_leads(submission_id,phone) VALUES('1','2025550113'),('2'
     await processMms();
     const files = await (await call(p)).json();
     assert.equal(files.length, 4);
+    if(d==='service'){
+      const before=global.fetch.mock.callCount()
+      const messages=await (await call('/customers/1/messages')).json()
+      assert.equal(messages.messages.length,1)
+      assert.equal(global.fetch.mock.callCount(),before)
+    }
     if (d === 'sales') {
       await db.exec('UPDATE crm_sms_messages SET lead_submission_id=NULL');
       assert.equal((await (await call(p)).json()).length, 4);

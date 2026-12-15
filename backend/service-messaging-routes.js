@@ -87,7 +87,7 @@ async function notifyUnnotifiedInbound(){
 }
 
 async function twilioJson(url,opts={}){
-  const r=await fetch(url,{...opts,headers:{Authorization:'Basic '+Buffer.from(sid()+':'+token()).toString('base64'),...(opts.headers||{})}});
+  const r=await fetch(url,{signal:AbortSignal.timeout(25000),redirect:'error',...opts,headers:{Authorization:'Basic '+Buffer.from(sid()+':'+token()).toString('base64'),...(opts.headers||{})}});
   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.message||('Twilio returned '+r.status));return j;
 }
 async function customerForPhone(phone){const d=digits(phone);if(!d)return null;return (await q("SELECT id FROM service_customers WHERE active AND (tenant_id=(SELECT id FROM service_tenants WHERE slug=$2) OR tenant_id IS NULL) AND regexp_replace(regexp_replace(coalesce(phone,''),'[^0-9]','','g'),'^1([0-9]{10})$','\\1')=regexp_replace($1::text,'^1([0-9]{10})$','\\1') ORDER BY id DESC LIMIT 1",[d,process.env.SERVICE_TENANT_SLUG||'htfo'])).rows[0]||null}
@@ -107,7 +107,7 @@ function signatureOk(req){const t=token();if(!t)return false;const supplied=Stri
 
 router.post('/service-messaging/twilio/incoming',async(req,res)=>{try{if(!signatureOk(req))return res.status(403).send('Invalid Twilio signature');await ensure();const b=req.body||{},from=clean(b.From),to=clean(b.To),messageSid=clean(b.MessageSid),cust=await customerForPhone(from);if(!serviceNumber()||to!==serviceNumber())return res.sendStatus(403);const media=[];for(let i=0;i<Number(b.NumMedia||0);i++){const url=clean(b['MediaUrl'+i]),ct=clean(b['MediaContentType'+i]),ms=url?url.split('/').pop():null;if(ms)media.push({sid:ms,content_type:ct})}await q(`INSERT INTO service_customer_messages(customer_id,twilio_sid,direction,from_number,to_number,body,status,media) VALUES($1,$2,'inbound',$3,$4,$5,$6,$7::jsonb) ON CONFLICT(twilio_sid) DO UPDATE SET customer_id=COALESCE(service_customer_messages.customer_id,EXCLUDED.customer_id),body=EXCLUDED.body,media=EXCLUDED.media,status=EXCLUDED.status,updated_at=NOW()`,[cust?.id||null,messageSid,from,to,clean(b.Body),clean(b.SmsStatus)||'received',JSON.stringify(media)]);await queueMedia('service',messageSid,b.NumMedia);await notifyUnnotifiedInbound().catch(()=>{});res.type('text/xml').send('<Response></Response>')}catch(e){res.status(500).send('Service message ingest failed')}});
 
-router.get('/customers/:id/messages',auth,async(req,res)=>{try{await ensure();await syncServiceTwilioMessages(14,500).catch(()=>{});const rows=(await q('SELECT id,twilio_sid,direction,from_number,to_number,body,status,media,read_at,sent_by,created_at FROM service_customer_messages WHERE customer_id=$1 ORDER BY created_at ASC LIMIT 1000',[req.params.id])).rows;res.json({service_number:serviceNumber()||null,messages:rows})}catch(e){res.status(500).json({error:e.message})}});
+router.get('/customers/:id/messages',auth,async(req,res)=>{try{await ensure();const rows=(await q('SELECT id,twilio_sid,direction,from_number,to_number,body,status,media,read_at,sent_by,created_at FROM service_customer_messages WHERE customer_id=$1 ORDER BY created_at ASC LIMIT 1000',[req.params.id])).rows;res.json({service_number:serviceNumber()||null,messages:rows})}catch(e){res.status(500).json({error:e.message})}});
 
 router.post('/customers/:id/messages',auth,async(req,res)=>{try{await ensure();if(!serviceNumber())return res.status(503).json({error:'Service texting number is not configured yet'});const customer=(await q('SELECT id,first_name,last_name,phone FROM service_customers WHERE id=$1',[req.params.id])).rows[0];if(!customer?.phone)return res.status(400).json({error:'Customer has no phone number'});const body=String(req.body?.body||'').trim();if(!body)return res.status(400).json({error:'Message is required'});const form=new URLSearchParams({To:customer.phone,From:serviceNumber(),Body:body});const j=await twilioJson(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid())}/Messages.json`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form});await q(`INSERT INTO service_customer_messages(customer_id,twilio_sid,direction,from_number,to_number,body,status,sent_by) VALUES($1,$2,'outbound',$3,$4,$5,$6,$7) ON CONFLICT(twilio_sid) DO NOTHING`,[customer.id,j.sid,serviceNumber(),customer.phone,body,j.status||'queued',req.user?.name||req.user?.username||'HTFO Staff']);res.json({ok:true,sid:j.sid,status:j.status||'queued'})}catch(e){res.status(502).json({error:e.message})}});
 
@@ -152,7 +152,7 @@ router.post('/service-messaging/alert-settings/test',auth,manager,async(req,res)
 
 router.get('/service-messaging/inbox',auth,async(req,res)=>{try{
   await ensure();
-  await syncServiceTwilioMessages(14,500).catch(()=>{});
+
   const rows=(await q(`
     WITH ranked AS (
       SELECT m.*,
@@ -193,6 +193,6 @@ router.post('/customers/:id/messages/read',auth,async(req,res)=>{try{
 }catch(e){res.status(500).json({error:e.message})}});
 
 
-router.get('/service-messaging/unmatched',auth,async(req,res)=>{try{await ensure();await syncServiceTwilioMessages(14,500).catch(()=>{});res.json((await q("SELECT id,twilio_sid,from_number,to_number,body,status,media,created_at FROM service_customer_messages WHERE customer_id IS NULL AND direction='inbound' ORDER BY created_at DESC LIMIT 100")).rows)}catch(e){res.status(500).json({error:e.message})}});
+router.get('/service-messaging/unmatched',auth,async(req,res)=>{try{await ensure();res.json((await q("SELECT id,twilio_sid,from_number,to_number,body,status,media,created_at FROM service_customer_messages WHERE customer_id IS NULL AND direction='inbound' ORDER BY created_at DESC LIMIT 100")).rows)}catch(e){res.status(500).json({error:e.message})}});
 
 export default router;

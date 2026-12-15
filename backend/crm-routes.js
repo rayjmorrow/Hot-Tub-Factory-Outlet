@@ -71,7 +71,7 @@ export async function syncTwilioMessages(days=14,limit=1000){
   let url=`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json?PageSize=1000&DateSent%3E=${encodeURIComponent(after)}`;
   let seen=0,inserted=0;
   while(url && seen<limit){
-    const r=await fetch(url,{headers:{Authorization:'Basic '+Buffer.from(sid+':'+token).toString('base64')}});
+    const r=await fetch(url,{signal:AbortSignal.timeout(25000),redirect:'error',headers:{Authorization:'Basic '+Buffer.from(sid+':'+token).toString('base64')}});
     const j=await r.json().catch(()=>({}));
     if(!r.ok)throw new Error(j.message||`Twilio returned ${r.status}`);
     for(const m of (j.messages||[])){

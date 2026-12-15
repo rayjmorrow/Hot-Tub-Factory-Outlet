@@ -208,11 +208,22 @@ try{
   await q("UPDATE service_users SET role='technician' WHERE active=true AND (lower(username)='bill' OR lower(display_name)='bill' OR lower(display_name) LIKE 'bill %')");
   await runFulfillmentAutomation();
   await runCrmScheduledMessages();
-  await syncTwilioMessages(3,500).catch(e=>console.error('Initial Twilio CRM sync error:',e));
-  await syncServiceTwilioMessages(7,500).catch(e=>console.error('Initial service Twilio sync error:',e));
   await ensureBrevoEmailTrackingWebhook().catch(e=>console.error('Brevo tracking webhook setup error:',e));
   await promoteLatestStagedCustomers();
   app.listen(port,()=>{
+    // Serve persisted conversations immediately, even during provider delays.
+    // Keep one catch-up per department in flight across timer ticks.
+    for(const [department,sync] of [['sales',()=>syncTwilioMessages(3,500)],['service',()=>syncServiceTwilioMessages(14,500)]]){
+      let active=false;
+      const refresh=async()=>{
+        if(active)return;
+        active=true;
+        try{await sync()}catch(e){console.error('Twilio sync failed',department,e.code||e.name)}
+        finally{active=false}
+      };
+      refresh();
+      setInterval(refresh,60000).unref();
+    }
     processMms();
     setInterval(processMms,15000).unref();
     console.log(`HTFO service backend listening on ${port}`);
@@ -223,8 +234,6 @@ try{
   setInterval(refreshCampaignDelivery,10*60*1000).unref();
   setInterval(()=>runEmailCampaigns().catch(e=>console.error('Gmail campaign worker error:',e)),5000).unref();
   setInterval(()=>runCrmScheduledMessages().catch(e=>console.error('CRM scheduled-message error:',e)),60*1000).unref();
-  setInterval(()=>syncTwilioMessages(3,500).catch(e=>console.error('Twilio CRM sync error:',e)),60*1000).unref();
-  setInterval(()=>syncServiceTwilioMessages(7,500).catch(e=>console.error('Service Twilio sync error:',e)),60*1000).unref();
   setInterval(()=>syncGmailReplies(Number(process.env.GMAIL_SYNC_DAYS||30),150).then(r=>{if(r.saved_sales||r.saved_service||r.errors?.length)console.log('Gmail reply sync:',r)}).catch(e=>console.error('Gmail reply sync error:',e)),2*60*1000).unref();
 }catch(err){
   console.error('Unable to start HTFO service backend:',err);
