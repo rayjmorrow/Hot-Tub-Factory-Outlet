@@ -25,7 +25,7 @@ function dt(v){return v?new Date(v).toLocaleString('en-US',{timeZone:'America/Ne
 function esc(v=''){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function customerName(c){return [c.first_name,c.last_name].filter(Boolean).join(' ')||c.company||'Unnamed customer'}
 function showApp(user){currentServiceUser=user||null;window.currentServiceUser=currentServiceUser;const role=String(user?.role||'').toLowerCase();const fulfillmentOnly=new URLSearchParams(location.search).get('fulfillment')==='1';if(role==='delivery'&&!fulfillmentOnly){location.replace('/field');return;}$('#login').hidden=true;$('#app').hidden=false;$('#userName').textContent=user?.name||user?.username||'';applyRoleUi();showView(role==='delivery'&&fulfillmentOnly?'fulfillment':'dashboard')}
-function logout(){currentServiceUser=null;token='';sessionStorage.removeItem('htfoServiceToken');$('#app').hidden=true;$('#login').hidden=false}
+function logout(){mms.clear();$('#customerDetail').replaceChildren();currentServiceUser=null;token='';sessionStorage.removeItem('htfoServiceToken');$('#app').hidden=true;$('#login').hidden=false}
 async function boot(){if(!token)return;try{const x=await api('/me');showApp(x.user)}catch{logout()}}
 function applyRoleUi(){const role=String(currentServiceUser?.role||'').toLowerCase(),sales=role==='sales',delivery=role==='delivery';const salesOrdersNav=$('#salesOrdersNav');if(salesOrdersNav)salesOrdersNav.hidden=!['admin','owner'].includes(role);const scheduleNav=$('nav [data-view="schedule"]');if(scheduleNav)scheduleNav.hidden=sales||delivery;if(delivery)$$('nav [data-view]').forEach(el=>el.hidden=el.dataset.view!=='fulfillment');['#newDeliveryBtn','#newWorkOrderBtn','#customerDeliveryBtn','#customerServiceBtn'].forEach(sel=>{const el=$(sel);if(el)el.hidden=sales||delivery});$$('[data-service-equipment]').forEach(el=>{if(sales||delivery)el.hidden=true})}
 function showView(id){if(id==='schedule'&&String(currentServiceUser?.role||'').toLowerCase()==='sales')id='dashboard';$$('.view').forEach(v=>v.hidden=v.id!==id);if(id==='dashboard')loadDashboard();if(id==='messages'){refreshServiceInbox(true);loadServiceAlertSettings().catch(()=>{})}if(id==='customers')loadCustomers();if(id==='schedule'||id==='workorders')loadWorkOrders();if(id==='parts')loadParts();if(id==='orders')loadPartsQueue();if(id==='salesorders')loadSalesOrderLog();if(id==='fulfillment'&&window.loadFulfillment)window.loadFulfillment()}
@@ -196,17 +196,11 @@ async function loadServiceConversation(id){
     const rows=data.messages||[];
     box.innerHTML=rows.length?rows.map(m=>{
       const inbound=m.direction==='inbound',media=Array.isArray(m.media)?m.media:[];
-      return `<div class="service-message ${inbound?'in':'out'}"><div>${esc(m.body||'')}</div>${media.map(x=>`<div data-service-media data-customer="${id}" data-message="${esc(m.twilio_sid)}" data-media="${esc(x.sid)}" data-type="${esc(x.content_type||'')}"><span class="muted">Loading attachment…</span></div>`).join('')}<div class="meta">${inbound?'Customer':esc(m.sent_by||'HTFO Service')} · ${dt(m.created_at)}${m.status?' · '+esc(m.status):''}</div></div>`;
+      return `<div class="service-message ${inbound?'in':'out'}"><div>${esc(m.body||'')}</div><div data-mms-message="${esc(m.id)}">${media.length?'Photos pending or unavailable':''}</div><div class="meta">${inbound?'Customer':esc(m.sent_by||'HTFO Service')} · ${dt(m.created_at)}${m.status?' · '+esc(m.status):''}</div></div>`;
     }).join(''):'<p class="muted">No service text messages yet.</p>';
     box.scrollTop=box.scrollHeight;
-    for(const holder of document.querySelectorAll('[data-service-media]')){
-      try{
-        const r=await fetch(API+'/customers/'+encodeURIComponent(holder.dataset.customer)+'/messages/media/'+encodeURIComponent(holder.dataset.message)+'/'+encodeURIComponent(holder.dataset.media),{headers:{Authorization:'Bearer '+token}});
-        if(!r.ok)throw new Error('Unable to load attachment');
-        const blob=await r.blob(),url=URL.createObjectURL(blob),type=holder.dataset.type||blob.type||'';
-        holder.innerHTML=type.startsWith('image/')?`<img src="${url}" alt="Customer service photo">`:`<a href="${url}" target="_blank" rel="noopener">Open attachment</a>`;
-      }catch{holder.innerHTML='<span class="muted">Attachment unavailable</span>'}
-    }
+    await mms.paint(box,'service',id,box.orders)
+    box.scrollTop=box.scrollHeight;
     if(status)status.textContent='';
     refreshServiceInbox(false).catch(()=>{});
   }catch(e){box.innerHTML='<p class="error">'+esc(e.message)+'</p>'}
@@ -215,13 +209,14 @@ async function sendServiceMessage(id){
   const input=$('#serviceMessageBody'),status=$('#serviceMessageStatus');
   if(!input)return;
   const body=input.value.trim();
-  if(!body)return;
+  if(!body&&!input.draft.photos.length)return;
   status.textContent='Sending…';
   try{
-    await api('/customers/'+id+'/messages',{method:'POST',body:JSON.stringify({body})});
+    if(input.draft.photos.length)await input.draft.send(body);
+    else await api('/customers/'+id+'/messages',{method:'POST',body:JSON.stringify({body})});
     input.value='';
     status.textContent='Sent';
-    await loadServiceConversation(id);
+    if(input.isConnected)await loadServiceConversation(id);
   }catch(e){status.textContent=e.message}
 }
 async function loadServiceEmails(id){
@@ -256,7 +251,7 @@ async function loadCustomer(id){
   const x=await api('/customers/'+id),c=x.customer;
   const unassigned=x.workOrders.filter(w=>!w.equipment_id);
   const emailCard=c.email?`<div class="card" style="margin-top:16px"><div class="service-message-head"><div><h3 style="margin:0">Email Conversation</h3><p class="muted" style="margin:.3rem 0 0">Emails sent here and customer replies are stored on this file · ${esc(c.email)}</p></div><button type="button" class="secondary" id="refreshServiceEmails">Refresh Emails</button></div><div class="service-conversation" id="serviceEmailConversation"><p class="muted">Loading emails…</p></div><div class="service-email-compose"><input id="serviceEmailSubject" placeholder="Subject" value="HTFO Service"><textarea id="serviceEmailBody" placeholder="Type an email to this customer…"></textarea><button type="button" id="sendServiceEmailBtn">Send Email</button></div><div class="muted" id="serviceEmailStatus"></div></div>`:`<div class="card" style="margin-top:16px"><h3 style="margin-top:0">Email Conversation</h3><p class="muted">No email address is on this customer file. Add an email address to enable email communication here.</p></div>`;
-  $('#customerDetail').innerHTML=`<div class="customer-toolbar row between wrap"><div><h2>${esc(customerName(c))}</h2><div>${esc(c.phone||'')} ${c.email?`· ${esc(c.email)}`:''}</div></div><div class="row wrap"><button class="secondary" id="addEquipmentBtn">+ Add Product</button><button class="secondary" id="customerDeliveryBtn">+ Schedule Delivery</button><button id="customerServiceBtn">+ Create Service Call</button>${['owner','admin'].includes(String(currentServiceUser?.role||'').toLowerCase())?'<button class="secondary" id="archiveCustomerBtn">Archive customer</button>':''}</div></div><div id="customerSpaBalances"></div><div class="detail-grid"><div class="card"><h3>Customer Information</h3><p>${esc([c.street,c.street2,c.city,c.state,c.zip].filter(Boolean).join(', '))}</p>${c.notes?`<p>${esc(c.notes)}</p>`:''}<h3>Products / Equipment Owned</h3>${x.equipment.length?x.equipment.map(e=>productCard(e,x.workOrders.filter(w=>String(w.equipment_id)===String(e.id)))).join(''):'<p class="muted">No equipment recorded yet. Add the product once and its model, serial number and service history stay with this customer.</p>'}</div><div class="card"><h3>Complete Service History</h3>${x.workOrders.length?x.workOrders.map(workCard).join(''):'<p class="muted">No service calls yet.</p>'}${unassigned.length?`<p class="muted">${unassigned.length} service call(s) are not tied to a specific product.</p>`:''}<h3>Invoices</h3>${x.invoices.map(i=>`<div class="item"><b>${esc(i.invoice_number)}</b><span>${money(i.total_amount)} · ${esc(i.status)}</span><span class="muted">Paid ${money(i.amount_paid)} · Balance ${money(Number(i.total_amount)-Number(i.amount_paid))}</span><button type="button" class="secondary" data-service-payment-history="${i.id}">View payments / reconciliation</button><div data-service-payment-entries="${i.id}" class="muted"></div></div>`).join('')||'<p class="muted">No invoices yet.</p>'}</div></div><div class="card" style="margin-top:16px"><div class="service-message-head"><div><h3 style="margin:0">Service Text Conversation</h3><p class="muted" id="serviceMessageNumber" style="margin:.3rem 0 0">Service number pending activation</p></div><button type="button" class="secondary" id="refreshServiceMessages">Refresh Messages</button></div><div class="service-conversation" id="serviceConversation"><p class="muted">Loading messages…</p></div><div class="service-message-compose"><textarea id="serviceMessageBody" placeholder="Type a service text to this customer…"></textarea><button type="button" id="sendServiceMessageBtn">Send Text</button></div><div class="muted" id="serviceMessageStatus"></div></div>${emailCard}`;
+  $('#customerDetail').innerHTML=`<div class="customer-toolbar row between wrap"><div><h2>${esc(customerName(c))}</h2><div>${esc(c.phone||'')} ${c.email?`· ${esc(c.email)}`:''}</div></div><div class="row wrap"><button class="secondary" id="addEquipmentBtn">+ Add Product</button><button class="secondary" id="customerDeliveryBtn">+ Schedule Delivery</button><button id="customerServiceBtn">+ Create Service Call</button>${['owner','admin'].includes(String(currentServiceUser?.role||'').toLowerCase())?'<button class="secondary" id="archiveCustomerBtn">Archive customer</button>':''}</div></div><div id="customerSpaBalances"></div><div class="detail-grid"><div class="card"><h3>Customer Information</h3><p>${esc([c.street,c.street2,c.city,c.state,c.zip].filter(Boolean).join(', '))}</p>${c.notes?`<p>${esc(c.notes)}</p>`:''}<h3>Products / Equipment Owned</h3>${x.equipment.length?x.equipment.map(e=>productCard(e,x.workOrders.filter(w=>String(w.equipment_id)===String(e.id)))).join(''):'<p class="muted">No equipment recorded yet. Add the product once and its model, serial number and service history stay with this customer.</p>'}</div><div class="card"><h3>Complete Service History</h3>${x.workOrders.length?x.workOrders.map(workCard).join(''):'<p class="muted">No service calls yet.</p>'}${unassigned.length?`<p class="muted">${unassigned.length} service call(s) are not tied to a specific product.</p>`:''}<h3>Invoices</h3>${x.invoices.map(i=>`<div class="item"><b>${esc(i.invoice_number)}</b><span>${money(i.total_amount)} · ${esc(i.status)}</span><span class="muted">Paid ${money(i.amount_paid)} · Balance ${money(Number(i.total_amount)-Number(i.amount_paid))}</span><button type="button" class="secondary" data-service-payment-history="${i.id}">View payments / reconciliation</button><div data-service-payment-entries="${i.id}" class="muted"></div></div>`).join('')||'<p class="muted">No invoices yet.</p>'}</div></div><div class="card" style="margin-top:16px"><div class="service-message-head"><div><h3 style="margin:0">Service Text Conversation</h3><p class="muted" id="serviceMessageNumber" style="margin:.3rem 0 0">Service number pending activation</p></div><button type="button" class="secondary" id="refreshServiceMessages">Refresh Messages</button></div><div class="service-conversation" id="serviceConversation"><p class="muted">Loading messages…</p></div><div class="service-message-compose"><textarea id="serviceMessageBody" placeholder="Type a service text to this customer…"></textarea><button type="button" id="sendServiceMessageBtn">Send</button></div><div class="muted" id="serviceMessageStatus"></div></div>${emailCard}`;
   spaBalancePanel($('#customerSpaBalances'),'customer='+c.id);
   if(['admin','owner','manager','service_manager'].includes(String(currentServiceUser?.role||'').toLowerCase())){
     try{window.mountServiceEvidence?.($('#customerDetail'),{customerId:c.id,token:()=>token})}catch(error){console.warn('Customer evidence panel unavailable',error)}
@@ -290,6 +285,8 @@ async function loadCustomer(id){
   $('#customerServiceBtn').onclick=()=>openWorkDialog(id,'','service');
   $$('[data-service-equipment]').forEach(b=>b.onclick=()=>openWorkDialog(id,b.dataset.serviceEquipment,'service'));
   $('#refreshServiceMessages').onclick=()=>loadServiceConversation(id);
+  $('#serviceConversation').orders=x.workOrders;
+  $('#serviceMessageBody').draft=mms.compose($('#serviceMessageBody'),$('#sendServiceMessageBtn'),$('#serviceMessageStatus'),'service',id);
   $('#sendServiceMessageBtn').onclick=()=>sendServiceMessage(id);
   loadServiceConversation(id);
   if(c.email){

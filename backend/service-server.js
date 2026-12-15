@@ -1,3 +1,6 @@
+import mms,{initMms,processMms} from './mms.js';
+import {ensure as ensureServiceMessages} from './service-messaging-routes.js';
+import {ensureSmsTable} from './crm-routes.js';
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
@@ -68,7 +71,7 @@ app.use((req,res,next)=>{
   res.setHeader('Referrer-Policy','same-origin');
   res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
   res.setHeader('Cache-Control',req.path.startsWith('/api/')?'no-store':'no-cache');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accept.authorize.net https://test.authorize.net");
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accept.authorize.net https://test.authorize.net");
   next();
 });
 app.use(cors((req,cb)=>{
@@ -117,6 +120,7 @@ app.use('/api/service',async(req,res,next)=>{
  }catch(e){return res.status(401).json({error:'Session expired or invalid'})}
 });
 app.use('/api/service',publicServiceRoutes);
+app.use('/api/service/mms',mms);
 app.use('/api/service',commercialRulesRoutes);
 app.use('/api/service',customerPrivacyRoutes);
 app.use('/api/service',customerEditRoutes);
@@ -155,7 +159,7 @@ app.use('/api/service',serviceDepartmentFinancials);
 app.use('/api/service',serviceWarrantyReconciliation);
 
 const portalAssets=new Set([
-  'service-warranty-reconciliation-ui.js','service-portal.css','service-portal.js','htfo-retail-pos.js','htfo-retail-pos.css','htfo-inventory-admin.js','service-customer-click-fix.js','service-customer-profile-view.js','service-payment-ui.js','service-customer-value-ui.js','service-quickspa-ui.js',
+  'service-warranty-reconciliation-ui.js','service-portal.css','service-portal.js','mms-ui.js','htfo-retail-pos.js','htfo-retail-pos.css','htfo-inventory-admin.js','service-customer-click-fix.js','service-customer-profile-view.js','service-payment-ui.js','service-customer-value-ui.js','service-quickspa-ui.js',
   'service-operations-ui.js','service-invoice-items-ui.js','customer-orders-ui.js','service-admin-ui.js','service-customer-import-ui.js','service-customer-edit-ui.js','service-workorder-detail-ui.js',
   'service-field.css','service-field.js','service-evidence-ui.js','service-field-manifest.webmanifest','order-payment.html','order-payment.js','fulfillment-ui.js','service-calendar-hotfix.js'
 ]);
@@ -194,6 +198,9 @@ try{
   await initServiceCustomerImport();
   await initCustomerPrivacy();
   await ensureServiceCustomerEmails();
+  await ensureSmsTable();
+  await ensureServiceMessages();
+  await initMms();
   await ensureCrmSchema();
   await ensureEmailTrackingSchema();
   await ensureBootstrapAdmin();
@@ -206,6 +213,8 @@ try{
   await ensureBrevoEmailTrackingWebhook().catch(e=>console.error('Brevo tracking webhook setup error:',e));
   await promoteLatestStagedCustomers();
   app.listen(port,()=>{
+    processMms();
+    setInterval(processMms,15000).unref();
     console.log(`HTFO service backend listening on ${port}`);
     refreshCampaignDelivery();
     syncGmailReplies(Number(process.env.GMAIL_SYNC_DAYS||30),150).then(r=>console.log('Initial Gmail reply sync:',r)).catch(e=>console.error('Initial Gmail reply sync error:',e));

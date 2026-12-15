@@ -1,3 +1,4 @@
+import {queueMedia} from './mms.js';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
@@ -7,11 +8,11 @@ const router=express.Router();
 const clean=v=>v==null?null:String(v).trim();
 const phoneDigits=v=>String(v||'').replace(/\D/g,'');
 function secret(){if(!process.env.SERVICE_JWT_SECRET)throw new Error('SERVICE_JWT_SECRET is required');return process.env.SERVICE_JWT_SECRET}
-const twilioNumber=()=>String(process.env.TWILIO_PHONE_NUMBER||'').trim();
+const twilioNumber=()=>String(process.env.TWILIO_SALES_PHONE_NUMBER||process.env.TWILIO_PHONE_NUMBER||'').trim();
 const twilioSid=()=>String(process.env.TWILIO_ACCOUNT_SID||'').trim();
 const twilioToken=()=>String(process.env.TWILIO_AUTH_TOKEN||'').trim();
 
-async function ensureSmsTable(){
+export async function ensureSmsTable(){
   await q(`CREATE TABLE IF NOT EXISTS crm_sms_messages (
     id BIGSERIAL PRIMARY KEY,
     twilio_sid TEXT UNIQUE,
@@ -76,14 +77,16 @@ export async function syncTwilioMessages(days=14,limit=1000){
     for(const m of (j.messages||[])){
       if(seen++>=limit)break;
       const from=String(m.from||''),to=String(m.to||'');
+      if(from!==owned&&to!==owned)continue;
       const direction=from===owned?'outbound':(to===owned?'inbound':String(m.direction||'unknown'));
       const peer=direction==='inbound'?from:to,digits=phoneDigits(peer);
-      const lead=(await q("SELECT submission_id FROM crm_website_leads WHERE deleted_at IS NULL AND regexp_replace(coalesce(phone,''),'\\D','','g')=$1 ORDER BY received_at DESC LIMIT 1",[digits])).rows[0];
+      const lead=(await q("SELECT submission_id FROM crm_website_leads WHERE deleted_at IS NULL AND regexp_replace(regexp_replace(coalesce(phone,''),'[^0-9]','','g'),'^1([0-9]{10})$','\\1')=regexp_replace($1::text,'^1([0-9]{10})$','\\1') ORDER BY received_at DESC LIMIT 1",[digits])).rows[0];
       const rs=await q(`INSERT INTO crm_sms_messages(twilio_sid,direction,from_number,to_number,body,status,created_at,lead_submission_id)
         VALUES($1,$2,$3,$4,$5,$6,COALESCE($7::timestamptz,NOW()),$8)
-        ON CONFLICT (twilio_sid) DO UPDATE SET lead_submission_id=COALESCE(crm_sms_messages.lead_submission_id,EXCLUDED.lead_submission_id) RETURNING id`,
+        ON CONFLICT (twilio_sid) DO UPDATE SET status=EXCLUDED.status,lead_submission_id=COALESCE(crm_sms_messages.lead_submission_id,EXCLUDED.lead_submission_id) RETURNING id`,
         [String(m.sid||''),direction,from,to,String(m.body||''),String(m.status||''),m.date_sent||m.date_created||null,lead?.submission_id||null]);
       if(lead?.submission_id&&direction==='inbound')await q("UPDATE crm_website_leads SET last_activity_at=GREATEST(COALESCE(last_activity_at,NOW()),COALESCE($2::timestamptz,NOW())),pipeline_stage=CASE WHEN pipeline_stage IN ('New Lead','Attempted Contact') THEN 'Two Way Conversation' ELSE pipeline_stage END,updated_at=NOW() WHERE submission_id=$1",[lead.submission_id,m.date_sent||m.date_created||null]).catch(()=>{});
+      await queueMedia('sales',m.sid,m.num_media);
       if(rs.rowCount)inserted++;
     }
     const next=j.next_page_uri;
@@ -164,11 +167,13 @@ router.post('/crm/twilio/incoming',async(req,res)=>{
     if(!twilioSignatureOk(req))return res.status(403).send('Invalid Twilio signature');
     await ensureSmsTable();
     const b=req.body||{};
+    if(!twilioNumber()||clean(b.To)!==twilioNumber())return res.sendStatus(403);
     const from=clean(b.From),to=clean(b.To),body=clean(b.Body),digits=phoneDigits(from);
-    const lead=(await q("SELECT submission_id FROM crm_website_leads WHERE deleted_at IS NULL AND regexp_replace(coalesce(phone,''),'\\D','','g')=$1 ORDER BY received_at DESC LIMIT 1",[digits])).rows[0];
+    const lead=(await q("SELECT submission_id FROM crm_website_leads WHERE deleted_at IS NULL AND regexp_replace(regexp_replace(coalesce(phone,''),'[^0-9]','','g'),'^1([0-9]{10})$','\\1')=regexp_replace($1::text,'^1([0-9]{10})$','\\1') ORDER BY received_at DESC LIMIT 1",[digits])).rows[0];
     await q(`INSERT INTO crm_sms_messages(twilio_sid,direction,from_number,to_number,body,status,lead_submission_id)
       VALUES($1,'inbound',$2,$3,$4,$5,$6)
       ON CONFLICT (twilio_sid) DO UPDATE SET lead_submission_id=COALESCE(crm_sms_messages.lead_submission_id,EXCLUDED.lead_submission_id)`,[clean(b.MessageSid),from,to,body,clean(b.SmsStatus)||'received',lead?.submission_id||null]);
+    await queueMedia('sales',b.MessageSid,b.NumMedia);
     if(lead?.submission_id)await q("UPDATE crm_website_leads SET last_activity_at=NOW(),pipeline_stage=CASE WHEN pipeline_stage IN ('New Lead','Attempted Contact') THEN 'Two Way Conversation' ELSE pipeline_stage END,updated_at=NOW() WHERE submission_id=$1",[lead.submission_id]);
     res.type('text/xml').send('<Response></Response>');
   }catch(e){res.status(500).send('SMS ingest failed')}
