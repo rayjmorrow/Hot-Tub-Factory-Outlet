@@ -30,7 +30,7 @@ export function remoteSigningCompletion({q,ensureExecutedContracts,validateSales
    await ensure();
    await requireAgreementReservation(q,rec.draft_id,d.spa);
    const executedAt=new Date();
-   const pdf=await signedPdf(d,rec.draft_id,{executed_at:executedAt,customer_name:name,salesperson_name:rec.staff_name,customer_png:png,salesperson_png:rec.staff_signature,terms_text:t,terms_version:v});
+   let pdf,invoiceNumber;
    await transaction(async run=>{
     const draft=(await run('SELECT version FROM crm_sales_drafts WHERE id=$1 FOR UPDATE',[rec.draft_id])).rows[0];
     if(draft?.version!==rec.current_version)throw Error('Agreement changed before signing. Request an updated link.');
@@ -53,16 +53,18 @@ export function remoteSigningCompletion({q,ensureExecutedContracts,validateSales
        [id,d.customer.first_name,d.customer.last_name,d.customer.email,d.customer.phone,JSON.stringify({remote_agreement:rec.draft_id}),d.spa.brand,d.spa.model,rec.staff_name,d.location]);
      }
     }
-    await run(`INSERT INTO crm_sales_executed_contracts(draft_id,submission_id,customer_email,salesperson_email,executed_document,customer_name,salesperson_name,customer_signature,salesperson_signature,terms_text,terms_version,pdf_data,pdf_sha256,executed_at)
-     VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,[rec.draft_id,id,d.customer.email,rec.staff_email,JSON.stringify(d),name,rec.staff_name,png,rec.staff_signature,t,v,pdf,sha(pdf),executedAt]);
+    invoiceNumber=(await run('SELECT htfo_next_spa_invoice($1) AS num',[executedAt])).rows[0].num;
+    pdf=await signedPdf(d,invoiceNumber,{executed_at:executedAt,customer_name:name,salesperson_name:rec.staff_name,customer_png:png,salesperson_png:rec.staff_signature,terms_text:t,terms_version:v});
+    await run(`INSERT INTO crm_sales_executed_contracts(draft_id,submission_id,customer_email,salesperson_email,executed_document,customer_name,salesperson_name,customer_signature,salesperson_signature,terms_text,terms_version,pdf_data,pdf_sha256,executed_at,invoice_number)
+     VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,[rec.draft_id,id,d.customer.email,rec.staff_email,JSON.stringify(d),name,rec.staff_name,png,rec.staff_signature,t,v,pdf,sha(pdf),executedAt,invoiceNumber]);
    });
    let emailCopiesPending=false;
    for(const [column,to,recipient] of [['sent_customer_at',d.customer.email,name],['sent_salesperson_at',rec.staff_email,rec.staff_name],['sent_owner_at','ray@hottubfactoryoutlet.com','HTFO Owner']]){
     if(!to)continue;
-    try{await sendContractPdf(to,recipient,'Signed HTFO Agreement #'+rec.draft_id,'Signed sales agreement attached','HTFO-Signed-'+rec.draft_id+'.pdf',pdf,{username:'sales',name:'Hot Tub Factory Outlet'});await q('UPDATE crm_sales_executed_contracts SET '+column+'=NOW() WHERE draft_id=$1',[rec.draft_id])}
+    try{await sendContractPdf(to,recipient,'Signed HTFO Agreement - Invoice #'+invoiceNumber,'Signed sales agreement attached','HTFO-Signed-'+invoiceNumber+'.pdf',pdf,{username:'sales',name:'Hot Tub Factory Outlet'});await q('UPDATE crm_sales_executed_contracts SET '+column+'=NOW() WHERE draft_id=$1',[rec.draft_id])}
     catch(e){emailCopiesPending=true;await q('UPDATE crm_sales_executed_contracts SET last_error=$2 WHERE draft_id=$1',[rec.draft_id,String(e.message).slice(0,300)])}
    }
-   res.json({signed:true,id:rec.draft_id,email_copies_pending:emailCopiesPending});
+   res.json({signed:true,invoice_number:invoiceNumber,id:rec.draft_id,email_copies_pending:emailCopiesPending});
   }catch(e){res.status(400).json({error:e.message})}
  });
  return router;
