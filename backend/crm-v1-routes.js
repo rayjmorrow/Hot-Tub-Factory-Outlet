@@ -42,7 +42,7 @@ async function syncSignedCustomers(){
  draft_id bigint PRIMARY KEY REFERENCES crm_sales_drafts(id),
  customer_id bigint NOT NULL REFERENCES service_customers(id)
 );
-CREATE OR REPLACE FUNCTION htfo_link_signed_customer(sale bigint, person jsonb) RETURNS text LANGUAGE plpgsql AS $
+CREATE OR REPLACE FUNCTION htfo_link_signed_customer(sale bigint, person jsonb) RETURNS text LANGUAGE plpgsql AS $sync$
 DECLARE
  f text:=nullif(trim(person->>'first_name'),'');
  l text:=nullif(trim(person->>'last_name'),'');
@@ -66,8 +66,8 @@ BEGIN
  END IF;
  INSERT INTO crm_signed_customer_links VALUES(sale,cid);
  RETURN outcome;
-END $;
-CREATE OR REPLACE FUNCTION htfo_after_spa_signature() RETURNS trigger LANGUAGE plpgsql AS $
+END $sync$;
+CREATE OR REPLACE FUNCTION htfo_after_spa_signature() RETURNS trigger LANGUAGE plpgsql AS $sync$
 BEGIN
  IF EXISTS(SELECT FROM crm_sales_drafts WHERE id=NEW.draft_id AND archived_at IS NULL) THEN
   PERFORM htfo_link_signed_customer(NEW.draft_id,NEW.executed_document->'customer');
@@ -76,7 +76,7 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN
  RAISE WARNING 'Signed customer sync deferred: %',SQLSTATE;
  RETURN NEW;
-END $;
+END $sync$;
 DROP TRIGGER IF EXISTS htfo_spa_signature ON crm_sales_executed_contracts;
 CREATE TRIGGER htfo_spa_signature AFTER INSERT ON crm_sales_executed_contracts
  FOR EACH ROW EXECUTE FUNCTION htfo_after_spa_signature();`);
