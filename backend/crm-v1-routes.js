@@ -35,9 +35,38 @@ export function ensureCrmSchema(){
 }
 const ensure=ensureCrmSchema;
 
-async function syncSignedCustomers(){
+async function ensureInvoiceNumbers(){
  await ensureSalesDrafts();
  await ensureExecutedContracts();
+ await q(`CREATE TABLE IF NOT EXISTS crm_spa_invoice_days(sale_day text PRIMARY KEY, last_sale bigint NOT NULL);
+ALTER TABLE crm_sales_executed_contracts ADD COLUMN IF NOT EXISTS invoice_number text;
+CREATE UNIQUE INDEX IF NOT EXISTS crm_spa_invoice_unique ON crm_sales_executed_contracts(invoice_number);
+CREATE OR REPLACE FUNCTION htfo_next_spa_invoice(signed_at timestamptz) RETURNS text LANGUAGE sql AS $invoice$
+ INSERT INTO crm_spa_invoice_days(sale_day,last_sale)
+ VALUES(to_char(signed_at AT TIME ZONE 'America/New_York','YYYYMMDD'),1)
+ ON CONFLICT(sale_day) DO UPDATE SET last_sale=crm_spa_invoice_days.last_sale+1
+ RETURNING sale_day||last_sale::text
+$invoice$;
+DO $backfill$
+DECLARE rec record;
+BEGIN
+ FOR rec IN SELECT id,executed_at FROM crm_sales_executed_contracts WHERE invoice_number IS NULL ORDER BY executed_at,id LOOP
+  UPDATE crm_sales_executed_contracts SET invoice_number=htfo_next_spa_invoice(rec.executed_at) WHERE id=rec.id;
+ END LOOP;
+END $backfill$;
+CREATE OR REPLACE FUNCTION htfo_assign_spa_invoice() RETURNS trigger LANGUAGE plpgsql AS $assign$
+BEGIN
+ IF NEW.invoice_number IS NULL THEN NEW.invoice_number:=htfo_next_spa_invoice(NEW.executed_at); END IF;
+ RETURN NEW;
+END $assign$;
+DROP TRIGGER IF EXISTS htfo_spa_invoice ON crm_sales_executed_contracts;
+CREATE TRIGGER htfo_spa_invoice BEFORE INSERT ON crm_sales_executed_contracts
+ FOR EACH ROW EXECUTE FUNCTION htfo_assign_spa_invoice();
+ALTER TABLE crm_sales_executed_contracts ALTER COLUMN invoice_number SET NOT NULL;`);
+ const audit=await q("SELECT count(*)::int AS signed,count(distinct invoice_number)::int AS numbered FROM crm_sales_executed_contracts");
+ console.log('Spa invoice check',JSON.stringify(audit.rows[0]));
+}
+async function syncSignedCustomers(){
  await q(`CREATE TABLE IF NOT EXISTS crm_signed_customer_links(
  draft_id bigint PRIMARY KEY REFERENCES crm_sales_drafts(id),
  customer_id bigint NOT NULL REFERENCES service_customers(id)
@@ -97,6 +126,7 @@ CREATE TRIGGER htfo_spa_signature AFTER INSERT ON crm_sales_executed_contracts
 }
 
 async function initializeCrmSchema(){
+  await ensureInvoiceNumbers();
   await syncSignedCustomers().catch(e=>console.error('Signed spa customer sync failed',e.code));
   await q(`ALTER TABLE crm_website_leads ADD COLUMN IF NOT EXISTS product_interest TEXT;
     ALTER TABLE crm_website_leads ADD COLUMN IF NOT EXISTS brand_interest TEXT;
@@ -628,8 +658,7 @@ router.post('/crm/v1/sales-drafts/:id/execute',...guard,salesIdentity,async(req,
   const ownerEmail='ray@hottubfactoryoutlet.com',salesEmail=staffEmail(req.user);
   if(!salesEmail||!salesEmail.includes('@'))return res.status(409).json({error:'Salesperson email is not configured'});
   const executedAt=new Date();
-   const pdf=await signedPdf(d,draft.id,{executed_at:executedAt,customer_name:customerName,salesperson_name:salesName,customer_png,salesperson_png,terms_text:terms,terms_version:termsVersion});
-  const hash=createHash('sha256').update(pdf).digest('hex');
+  let hash,invoiceNumber;
   await ensure();
   await transaction(async run=>{
   const locked=(await run('SELECT version FROM crm_sales_drafts WHERE id=$1 FOR UPDATE',[draft.id])).rows[0];
@@ -651,21 +680,24 @@ router.post('/crm/v1/sales-drafts/:id/execute',...guard,salesIdentity,async(req,
      VALUES($1,$2,$3,$4,$5,'Walk-In','Sales agreement customer profile',$6::jsonb,$7,$8,$9,$10,$11,'Customer','Won',true,NOW(),NOW())`,
     [submissionId,d.customer.first_name,d.customer.last_name,d.customer.email,d.customer.phone,JSON.stringify({created_by_signed_agreement:draft.id}),'Hot Tub',d.spa.brand,d.spa.model,req.user.name||req.user.username,d.location]);
   }
+  invoiceNumber=(await run('SELECT htfo_next_spa_invoice($1) AS num',[executedAt])).rows[0].num;
+   const pdf=await signedPdf(d,invoiceNumber,{executed_at:executedAt,customer_name:customerName,salesperson_name:salesName,customer_png,salesperson_png,terms_text:terms,terms_version:termsVersion});
+  hash=createHash('sha256').update(pdf).digest('hex');
   await run(`INSERT INTO crm_sales_executed_contracts
-   (draft_id,submission_id,customer_email,salesperson_email,executed_document,customer_name,salesperson_name,customer_signature,salesperson_signature,terms_text,terms_version,pdf_data,pdf_sha256,executed_at)
-   VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-   [draft.id,submissionId,d.customer.email,salesEmail,JSON.stringify(d),customerName,salesName,customer_png,salesperson_png,terms,termsVersion,pdf,hash,executedAt]);
+   (draft_id,submission_id,customer_email,salesperson_email,executed_document,customer_name,salesperson_name,customer_signature,salesperson_signature,terms_text,terms_version,pdf_data,pdf_sha256,executed_at,invoice_number)
+   VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+   [draft.id,submissionId,d.customer.email,salesEmail,JSON.stringify(d),customerName,salesName,customer_png,salesperson_png,terms,termsVersion,pdf,hash,executedAt,invoiceNumber]);
   });
-  res.status(201).json({ok:true,draft_id:draft.id,sha256:hash,stored:true,delivery:'pending'});
+  res.status(201).json({ok:true,draft_id:draft.id,invoice_number:invoiceNumber,sha256:hash,stored:true,delivery:'pending'});
  }catch(e){res.status(400).json({error:e.message||'Could not execute contract'})}
 });
 router.get('/crm/v1/leads/:submissionId/signed-contracts',...guard,salesIdentity,async(req,res)=>{
- try{await ensureExecutedContracts();const rows=(await q('SELECT draft_id,customer_name,executed_at,pdf_sha256,sent_customer_at,sent_salesperson_at,sent_owner_at FROM crm_sales_executed_contracts WHERE submission_id=$1 ORDER BY executed_at DESC',[req.params.submissionId])).rows;res.json(rows)}catch(e){res.status(500).json({error:'Could not load signed agreements'})}
+ try{await ensureExecutedContracts();const rows=(await q('SELECT draft_id,invoice_number,customer_name,executed_at,pdf_sha256,sent_customer_at,sent_salesperson_at,sent_owner_at FROM crm_sales_executed_contracts WHERE submission_id=$1 ORDER BY executed_at DESC',[req.params.submissionId])).rows;res.json(rows)}catch(e){res.status(500).json({error:'Could not load signed agreements'})}
 });
 router.get('/crm/v1/sales-drafts/:id/executed-pdf',...guard,salesIdentity,async(req,res)=>{
  try{
   await ensureExecutedContracts();
-  const row=(await q('SELECT c.pdf_data,c.executed_document,c.executed_at,c.customer_signature,c.salesperson_signature,c.customer_name,c.salesperson_name,c.terms_text,c.terms_version,d.owner_user_id FROM crm_sales_executed_contracts c JOIN crm_sales_drafts d ON d.id=c.draft_id WHERE c.draft_id=$1',[req.params.id])).rows[0];
+  const row=(await q('SELECT c.invoice_number,c.pdf_data,c.executed_document,c.executed_at,c.customer_signature,c.salesperson_signature,c.customer_name,c.salesperson_name,c.terms_text,c.terms_version,d.owner_user_id FROM crm_sales_executed_contracts c JOIN crm_sales_drafts d ON d.id=c.draft_id WHERE c.draft_id=$1',[req.params.id])).rows[0];
   if(!row)return res.status(404).json({error:'Executed contract not found'});
   if(!salesAdmin(req)&&String(row.owner_user_id)!==String(req.user.sub)){
    if(!mayRequestAcrossSales(req)||!(await q('SELECT 1 FROM crm_sales_drafts WHERE id=$1 AND archived_at IS NULL',[req.params.id])).rowCount)return res.status(403).json({error:'Not authorized'});
@@ -673,12 +705,12 @@ router.get('/crm/v1/sales-drafts/:id/executed-pdf',...guard,salesIdentity,async(
   res.set('Cache-Control','private, no-store');
   if(req.query.print==='duplex'){
    if(!row.executed_at||!row.terms_text||!row.customer_signature||!row.salesperson_signature)return res.status(409).json({error:'Print copy unavailable. Download the original PDF.'});
-   const printable=await signedPdf(row.executed_document,req.params.id,{
+   const printable=await signedPdf(row.executed_document,row.invoice_number,{
     customer_name:row.customer_name,salesperson_name:row.salesperson_name,
     customer_png:row.customer_signature,salesperson_png:row.salesperson_signature,
     terms_text:row.terms_text,terms_version:row.terms_version,executed_at:row.executed_at,print_copy:true
    });
-   return res.type('application/pdf').set('Cache-Control','private, no-store').set('Content-Disposition','attachment; filename="HTFO-Print-'+req.params.id+'.pdf"').send(printable);
+   return res.type('application/pdf').set('Cache-Control','private, no-store').set('Content-Disposition','attachment; filename="HTFO-Print-'+row.invoice_number+'.pdf"').send(printable);
   }
   res.type('application/pdf').set('Content-Disposition','attachment; filename="HTFO-Signed-'+req.params.id+'.pdf"').send(row.pdf_data);
  }catch(e){res.status(500).json({error:'Unable to read signed contract'})}
@@ -688,7 +720,7 @@ router.get('/crm/v1/sales-drafts/:id/execution-status',...guard,salesIdentity,as
  const d=(await q('SELECT owner_user_id FROM crm_sales_drafts WHERE id=$1',[req.params.id])).rows[0];
  if(!d)return res.status(404).json({error:'Agreement not found'});
  if(!salesAdmin(req)&&String(d.owner_user_id)!==String(req.user.sub))return res.status(403).json({error:'Not authorized'});
- const signed=(await q('SELECT draft_id,executed_at,sent_customer_at,sent_salesperson_at,sent_owner_at,last_error FROM crm_sales_executed_contracts WHERE draft_id=$1',[req.params.id])).rows[0];
+ const signed=(await q('SELECT draft_id,invoice_number,executed_at,sent_customer_at,sent_salesperson_at,sent_owner_at,last_error FROM crm_sales_executed_contracts WHERE draft_id=$1',[req.params.id])).rows[0];
  res.json(signed?{executed:true,executed_at:signed.executed_at,customer_sent:!!signed.sent_customer_at,salesperson_sent:!!signed.sent_salesperson_at,owner_sent:!!signed.sent_owner_at,delivery_error:signed.last_error||null}:{executed:false,customer_sent:false,salesperson_sent:false,owner_sent:false});
  }catch(e){res.status(500).json({error:'Unable to read signing status'})}});
 router.post('/crm/v1/sales-drafts/:id/send-executed',...guard,salesIdentity,async(req,res)=>{
@@ -701,7 +733,7 @@ router.post('/crm/v1/sales-drafts/:id/send-executed',...guard,salesIdentity,asyn
   const sent=[];for(const [role,to,name,column] of list){
    if(row[column]){sent.push(role+': already sent');continue}
    const author={username:req.user.username,name:req.user.name};
-   await sendContractPdf(to,name,'Signed HTFO Sales Agreement #'+row.draft_id,'Attached is the signed sales agreement for '+row.customer_name+'.', 'HTFO-Signed-'+row.draft_id+'.pdf',row.pdf_data,author);
+   await sendContractPdf(to,name,'Signed HTFO Sales Agreement - Invoice #'+row.invoice_number,'Attached is the signed sales agreement for '+row.customer_name+'.', 'HTFO-Signed-'+row.invoice_number+'.pdf',row.pdf_data,author);
    await q('UPDATE crm_sales_executed_contracts SET '+column+'=NOW(),last_error=NULL WHERE draft_id=$1',[row.draft_id]);sent.push(role+': delivered');
   }
   res.json({ok:true,deliveries:sent});
@@ -724,7 +756,7 @@ function classifyOrderItems(items=[]){
 function orderLogRow(r){
  const d=r.document||{},parts=classifyOrderItems(d.items||[]),customer=d.customer||{},spa=d.spa||{};
  return {
-   agreement_id:r.id,
+   agreement_id:r.id,invoice_number:r.invoice_number,
    status:'Signed',
    sale_date:d.contract_date||String(r.executed_at||'').slice(0,10),
    executed_at:r.executed_at||null,
@@ -751,7 +783,7 @@ function orderLogRow(r){
 }
 async function signedOrderLogRows(){
  await ensureSalesDrafts();await ensureExecutedContracts();
- const rows=(await q(`SELECT d.id,d.document,d.created_by,d.updated_at,e.executed_at
+ const rows=(await q(`SELECT d.id,d.document,d.created_by,d.updated_at,e.invoice_number,e.executed_at
    FROM crm_sales_drafts d
    JOIN crm_sales_executed_contracts e ON e.draft_id=d.id
    WHERE d.archived_at IS NULL
@@ -768,7 +800,7 @@ router.get('/crm/v1/admin/order-list.csv',...guard,salesIdentity,async(req,res)=
  try{
    const rows=await signedOrderLogRows();
    const cols=[
-     ['Agreement #','agreement_id'],['Sale Date','sale_date'],['Salesperson','salesperson'],['Customer','customer_name'],
+     ['Invoice #','invoice_number'],['Agreement ID','agreement_id'],['Sale Date','sale_date'],['Salesperson','salesperson'],['Customer','customer_name'],
      ['Sales Department','sales_department'],['Brand','brand'],['Model','model'],['Serial #','serial'],['Acrylic Color','acrylic_color'],
      ['Cabinet Color','cabinet_color'],['Manufacturer Add-ons','manufacturer_add_ons'],['Cover Lift','cover_lift_model'],
      ['Steps','step_model'],['Accessories','accessories'],['Location','location'],['Total','total'],['Paid','paid'],['Balance','balance']
@@ -844,7 +876,7 @@ router.get('/crm/v1/admin/sales-drafts/archived',...guard,salesIdentity,async(re
  catch{res.status(500).json({error:'Archived agreement list unavailable'})}
 });
 
-router.get('/crm/v1/sales-drafts',...guard,salesIdentity,async(req,res)=>{try{await ensureSalesDrafts();await ensureExecutedContracts();res.json((await q('SELECT d.*, (e.draft_id IS NOT NULL) AS executed FROM crm_sales_drafts d LEFT JOIN crm_sales_executed_contracts e ON e.draft_id=d.id WHERE d.archived_at IS NULL ORDER BY d.updated_at DESC LIMIT 200')).rows)}catch(e){res.status(500).json({error:e.message})}});
+router.get('/crm/v1/sales-drafts',...guard,salesIdentity,async(req,res)=>{try{await ensureSalesDrafts();await ensureExecutedContracts();res.json((await q('SELECT d.*, e.invoice_number, (e.draft_id IS NOT NULL) AS executed FROM crm_sales_drafts d LEFT JOIN crm_sales_executed_contracts e ON e.draft_id=d.id WHERE d.archived_at IS NULL ORDER BY d.updated_at DESC LIMIT 200')).rows)}catch(e){res.status(500).json({error:e.message})}});
 router.post('/crm/v1/sales-drafts',...guard,salesIdentity,async(req,res)=>{try{const document=validateSalesDraft(req.body);document.salesperson=req.user.name||req.user.username;await ensureSalesDrafts();const who=String(req.user.name||req.user.username);res.status(201).json((await q('INSERT INTO crm_sales_drafts(document,created_by,updated_by,owner_user_id) VALUES($1::jsonb,$2,$2,$3) RETURNING *',[JSON.stringify(document),who,req.user.sub])).rows[0])}catch(e){res.status(400).json({error:e.message})}});
 router.put('/crm/v1/sales-drafts/:id',...guard,salesIdentity,async(req,res)=>{try{const document=validateSalesDraft(req.body);const version=Number(req.body.version);if(!Number.isInteger(version)||version<1)return res.status(400).json({error:'Draft version is required'});await ensureSalesDrafts();const existing=(await q('SELECT owner_user_id,document FROM crm_sales_drafts WHERE id=$1',[req.params.id])).rows[0];if(!existing||(!salesAdmin(req)&&String(existing.owner_user_id)!==String(req.user.sub)))return res.status(404).json({error:'Agreement not found'});await ensureExecutedContracts();if((await q('SELECT 1 FROM crm_sales_executed_contracts WHERE draft_id=$1',[req.params.id])).rowCount)return res.status(409).json({error:'Signed agreement is locked; use a customer-authorized change order'});document.salesperson=existing.document.salesperson||'';const who=String(req.user.name||req.user.username);const params=[JSON.stringify(document),who,req.params.id,version];let access='';if(!salesAdmin(req)){params.push(req.user.sub);access=' AND owner_user_id=$5'}const row=(await q('UPDATE crm_sales_drafts SET document=$1::jsonb,version=version+1,updated_by=$2,updated_at=NOW() WHERE id=$3 AND version=$4'+access+' RETURNING *',params)).rows[0];if(!row)return res.status(409).json({error:'This draft changed or no longer exists. Reopen it from the log before saving.'});res.json(row)}catch(e){res.status(400).json({error:e.message})}});
 
@@ -1098,7 +1130,7 @@ function spaRequestDue(doc){
 router.get('/crm/v1/operations/spa-balances',...guard,salesIdentity,ledgerHandler(async(req,res)=>{
  const {customer,agreement}=req.query;
  if(!/^[1-9]\d{0,17}$/.test(customer||agreement)||Boolean(customer)===Boolean(agreement))ledgerError('Choose a customer or agreement.',400);
- const rows=(await q(`SELECT d.id,d.document,d.version FROM crm_sales_drafts d
+ const rows=(await q(`SELECT d.id,d.document,d.version,e.invoice_number FROM crm_sales_drafts d
  JOIN crm_sales_executed_contracts e ON e.draft_id=d.id
  WHERE d.archived_at IS NULL AND ($1::boolean OR d.owner_user_id=$2)
  AND ($3::bigint=d.id OR EXISTS(
@@ -1109,7 +1141,7 @@ router.get('/crm/v1/operations/spa-balances',...guard,salesIdentity,ledgerHandle
  AND ((trim(c.email)<>'' AND lower(trim(c.email))=lower(trim(d.document->'customer'->>'email')))
  OR (length(regexp_replace(c.phone,'[^0-9]','','g'))>=10 AND right(regexp_replace(c.phone,'[^0-9]','','g'),10)=right(regexp_replace(d.document->'customer'->>'phone','[^0-9]','','g'),10)))))
  ORDER BY d.updated_at DESC`,[mayRequestAcrossSales(req),req.user.sub,agreement||null,customer||null])).rows;
- res.json(rows.map(({id,version,document:d})=>({id,version,name:[d.customer.first_name,d.customer.last_name].join(' '),model:[d.spa.brand,d.spa.model].join(' '),date:d.contract_date,phone:d.customer.phone,email:d.customer.email,balance:d.totals.balance,due:spaRequestDue(d),covered:!!d.totals.payment_requirement_met})));
+ res.json(rows.map(({id,version,invoice_number,document:d})=>({id,version,invoice_number,name:[d.customer.first_name,d.customer.last_name].join(' '),model:[d.spa.brand,d.spa.model].join(' '),date:d.contract_date,phone:d.customer.phone,email:d.customer.email,balance:d.totals.balance,due:spaRequestDue(d),covered:!!d.totals.payment_requirement_met})));
 }));
 router.post('/crm/v1/sales-drafts/:id/payment-link',...guard,salesIdentity,ledgerHandler(async(req,res)=>{
  if(!await checkStore())ledgerError('Store checkout is unavailable. No payment request sent.');
@@ -1128,12 +1160,12 @@ router.post('/crm/v1/sales-drafts/:id/payment-link',...guard,salesIdentity,ledge
   await run('INSERT INTO crm_store_payment_links(invoice,draft_id,actor,token_hash,amount,draft_version) VALUES($1,$2,$3,$4,$5,$6)',[invoice,d.id,req.user.sub,agreementDigest(token),amount,d.version]);
   return d;
  });
- const body='Hot Tub Factory Outlet: Pay '+receiptMoney(amount)+' toward signed agreement #'+row.id+' through Authorize.Net. This private link expires in 7 days. https://htfo-service-operations.onrender.com/api/service/crm/v1/secure-payment#'+token;
+ const body='Hot Tub Factory Outlet: Pay '+receiptMoney(amount)+' toward invoice #'+row.invoice_number+' through Authorize.Net. This private link expires in 7 days. https://htfo-service-operations.onrender.com/api/service/crm/v1/secure-payment#'+token;
  try{
   if(channel==='sms'){
    if(await opted(destination))ledgerError('Customer opted out of texts. Use email instead.');
    await sms(destination,body);
-  }else await email(destination,'HTFO payment request for agreement #'+row.id,body,row.document.customer.first_name,req.user,row.document.submission_id||null);
+  }else await email(destination,'HTFO payment request for invoice #'+row.invoice_number,body,row.document.customer.first_name,req.user,row.document.submission_id||null);
  }catch(e){
   await q("UPDATE crm_store_payment_links SET status='failed' WHERE invoice=$1 AND status='pending'",[invoice]);
   if(e.publicCode)throw e;
@@ -1149,7 +1181,7 @@ async function request(start){
  const data=await r.json();if(!r.ok)throw Error(data.error||'Payment unavailable. Please call HTFO.');return data
 }
 function failed(e){button.hidden=true;statusBox.textContent=e.message}
-request(false).then(d=>{statusBox.textContent='Agreement #'+d.id+' • Amount due on this request '+d.amount;button.hidden=false}).catch(failed);
+request(false).then(d=>{statusBox.textContent='Invoice #'+d.id+' • Amount due on this request '+d.amount;button.hidden=false}).catch(failed);
 button.onclick=async()=>{button.disabled=true;try{
  const d=await request(true),form=document.createElement('form'),input=document.createElement('input');
  form.method='post';form.action=d.action;input.type='hidden';input.name='token';input.value=d.token;
@@ -1166,7 +1198,7 @@ router.post('/crm/v1/secure-payment',ledgerHandler(async(req,res)=>{
  const session=await transaction(async run=>{
   const d=(await run('SELECT document,version FROM crm_sales_drafts WHERE id=$1 AND archived_at IS NULL FOR UPDATE',[link.draft_id])).rows[0];
   if(!d||link.draft_version!==d.version||link.amount>d.document.totals.balance)ledgerError('Balance changed. Contact HTFO for a new link.');
-  if(start!==true)return {id:link.draft_id,amount:receiptMoney(link.amount)};
+  if(start!==true)return {id:(await run('SELECT invoice_number FROM crm_sales_executed_contracts WHERE draft_id=$1',[link.draft_id])).rows[0].invoice_number,amount:receiptMoney(link.amount)};
   const claimed=await run("UPDATE crm_store_payment_links SET status='opened',opened_at=NOW() WHERE invoice=$1 AND status='pending' AND expires_at>NOW()",[link.invoice]);
   if(!claimed.rowCount)ledgerError('Checkout was already opened.');
   return null;
@@ -1240,7 +1272,7 @@ function ledgerHandler(fn){
  };
 }
 async function signedAccount(run,req,lock=false,requestOnly=false){
- const row=(await run('SELECT d.*,true AS executed FROM crm_sales_drafts d JOIN crm_sales_executed_contracts c ON c.draft_id=d.id WHERE d.id=$1 AND d.archived_at IS NULL'+(lock?' FOR UPDATE OF d':''),[req.params.id])).rows[0];
+ const row=(await run('SELECT d.*,c.invoice_number,true AS executed FROM crm_sales_drafts d JOIN crm_sales_executed_contracts c ON c.draft_id=d.id WHERE d.id=$1 AND d.archived_at IS NULL'+(lock?' FOR UPDATE OF d':''),[req.params.id])).rows[0];
  if(!row)ledgerError('Open an active signed agreement.',404);
  if(!(requestOnly&&mayRequestAcrossSales(req))&&!salesAdmin(req)&&String(row.owner_user_id)!==String(req.user.sub))ledgerError('Only the original salesperson or an administrator may manage payments.',403);
  return row;
@@ -1299,7 +1331,7 @@ function receiptFile(r){
   pdf.on('data',b=>buffers.push(b));pdf.on('error',reject);pdf.on('end',()=>resolve(Buffer.concat(buffers)));
   pdf.fillColor('#10628d').font('Helvetica-Bold').fontSize(14).text('HOT TUB FACTORY OUTLET');
   pdf.moveDown().fontSize(24).fillColor('#132e48').text('Payment receipt #'+r.number);
-  pdf.fontSize(12).moveDown().text(r.name).font('Helvetica').text('Sales agreement #'+r.id+'   /   '+r.p.date);
+  pdf.fontSize(12).moveDown().text(r.name).font('Helvetica').text('Invoice #'+r.id+'   /   '+r.p.date);
   pdf.moveDown().fontSize(14).text('Payment received by '+r.method.toLowerCase());
   pdf.font('Helvetica-Bold').fontSize(28).fillColor('#10628d').text(receiptMoney(r.p.amount));
   pdf.moveDown().fontSize(11).fillColor('#132e48').text(r.snapshot?'Account after this payment':'Account at time of issue • '+paymentDay());
@@ -1316,7 +1348,7 @@ async function getReceipt(req){
  await ensureLedger();
  const snapshot=(await q('SELECT payment,totals FROM crm_sales_receipts WHERE draft_id=$1 AND payment_index=$2',[row.id,i])).rows[0];
  if(snapshot&&paymentFingerprint(snapshot.payment)!==paymentFingerprint(p))ledgerError('Receipt does not match payment. Contact management.');
- return {id:row.id,number:row.id+'-'+String(i+1).padStart(2,'0'),p,method:p.method==='Card — paid externally'?'Card':p.method,customer:d.customer,name:[d.customer.first_name,d.customer.last_name].filter(Boolean).join(' '),snapshot:!!snapshot,t:snapshot?.totals||d.totals};
+ return {id:row.invoice_number,number:row.id+'-'+String(i+1).padStart(2,'0'),p,method:p.method==='Card — paid externally'?'Card':p.method,customer:d.customer,name:[d.customer.first_name,d.customer.last_name].filter(Boolean).join(' '),snapshot:!!snapshot,t:snapshot?.totals||d.totals};
 }
 router.get(ledgerPath+'/:index/receipt',...guard,salesIdentity,ledgerHandler(async(req,res)=>{
  const r=await getReceipt(req);
@@ -1328,7 +1360,7 @@ router.post(ledgerPath+'/:index/receipt',...guard,salesIdentity,ledgerHandler(as
  const to=channel==='sms'?r.customer.phone:r.customer.email;
  if(!to||to!==req.body.destination)ledgerError('Verify the saved customer contact and refresh.');
  if(channel==='sms'&&await opted(to))ledgerError('Customer opted out of texts. Use email or print.');
- const message='Hot Tub Factory Outlet receipt #'+r.number+' for agreement #'+r.id+': '+receiptMoney(r.p.amount)+' received '+r.p.date+' ('+r.method+'). '+(r.snapshot?'After payment':'As of '+paymentDay())+': paid '+receiptMoney(r.t.paid)+', balance '+receiptMoney(r.t.balance)+'.'+(r.p.method==='Check'?' Subject to clearance.':'');
+ const message='Hot Tub Factory Outlet receipt #'+r.number+' for invoice #'+r.id+': '+receiptMoney(r.p.amount)+' received '+r.p.date+' ('+r.method+'). '+(r.snapshot?'After payment':'As of '+paymentDay())+': paid '+receiptMoney(r.t.paid)+', balance '+receiptMoney(r.t.balance)+'.'+(r.p.method==='Check'?' Subject to clearance.':'');
  try{
   if(channel==='sms')await sms(to,message);
   else await sendContractPdf(to,r.name,'HTFO payment receipt #'+r.number,message,'HTFO-Receipt-'+r.number+'.pdf',await receiptFile(r),req.user);
@@ -1337,9 +1369,9 @@ router.post(ledgerPath+'/:index/receipt',...guard,salesIdentity,ledgerHandler(as
 }));
 router.get(ledgerPath+'/statement',...guard,salesIdentity,ledgerHandler(async(req,res)=>{
  const row=await signedAccount(q,req);
- const c=(await q('SELECT executed_document,customer_name,salesperson_name,customer_signature,salesperson_signature,terms_text,terms_version,executed_at FROM crm_sales_executed_contracts WHERE draft_id=$1',[row.id])).rows[0];
- const pdf=await signedPdf(c.executed_document,row.id,{...c,customer_png:Buffer.from(c.customer_signature),salesperson_png:Buffer.from(c.salesperson_signature),print_copy:true,current:{date:paymentDay(),...row.document.totals}});
- res.type('application/pdf').attachment('HTFO-Balance-'+row.id+'.pdf').send(pdf);
+ const c=(await q('SELECT invoice_number,executed_document,customer_name,salesperson_name,customer_signature,salesperson_signature,terms_text,terms_version,executed_at FROM crm_sales_executed_contracts WHERE draft_id=$1',[row.id])).rows[0];
+ const pdf=await signedPdf(c.executed_document,c.invoice_number,{...c,customer_png:Buffer.from(c.customer_signature),salesperson_png:Buffer.from(c.salesperson_signature),print_copy:true,current:{date:paymentDay(),...row.document.totals}});
+ res.type('application/pdf').attachment('HTFO-Balance-'+c.invoice_number+'.pdf').send(pdf);
 }));
 
 export default router;
