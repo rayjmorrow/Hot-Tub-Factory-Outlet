@@ -187,6 +187,13 @@ export async function enqueue(run, b, actor) {
   }
   return { id: b.id };
 }
+// Match only the dedicated CRM login, never a display name or prefix.
+async function reviewerId(run) {
+  const matches = await rows(run, `SELECT id FROM service_users WHERE active
+    AND lower(username) IN ('steve','steve@hottubfactoryoutlet.com')
+    AND role IN ('sales','manager','service_manager')`);
+  return matches.length === 1 ? matches[0].id : null;
+}
 const storage = { query: q, tx: transaction };
 export function router(guard, { query: q, tx: transaction } = storage) {
   const r = express.Router();
@@ -216,9 +223,10 @@ export function router(guard, { query: q, tx: transaction } = storage) {
           ),
           'CRM role required',
         );
-        res.json(
-          await fn(req.body, u.username, ['owner', 'admin'].includes(u.role)),
-        );
+        const admin = ['owner', 'admin'].includes(u.role);
+        const canReview = admin || (['/library', '/permission', '/bulk-clearance'].includes(path)
+          && String(await reviewerId(q)) === String(req.user.sub));
+        res.json(await fn(req.body, u.username, admin, canReview));
       } catch (e) {
         res
           .status(400)
@@ -229,7 +237,8 @@ export function router(guard, { query: q, tx: transaction } = storage) {
           });
       }
     });
-  route('/library', async (b, user, admin) => ({
+  route('/library', async (b, user, admin, canReview) => ({
+    canReview,
     admin,
     enabled: enabled(),
     mode: enabled() ? env.RVM_MODE : 'disabled',
@@ -281,8 +290,8 @@ export function router(guard, { query: q, tx: transaction } = storage) {
       )
     )[0];
   });
-  route('/bulk-clearance', (b, user, admin) => {
-    requireOk(admin, 'Owner or administrator required');
+  route('/bulk-clearance', (b, user, admin, canReview) => {
+    requireOk(canReview, 'Voicemail reviewer required');
     requireOk(Array.isArray(b.targets) && b.targets.length > 0 && b.targets.length <= 1500,
       'Select between 1 and 1,500 leads');
     const selected = new Map(b.targets.map(t => [t.id, phone(t.phone)]));
@@ -313,7 +322,7 @@ export function router(guard, { query: q, tx: transaction } = storage) {
       return {saved: result.rows.length, skipped: selected.size - result.rows.length};
     });
   });
-  route('/permission', (b, user, admin) =>
+  route('/permission', (b, user, admin, canReview) =>
     transaction(async (run) => {
       const [l] = await rows(
         run,
@@ -329,10 +338,10 @@ export function router(guard, { query: q, tx: transaction } = storage) {
         );
       else {
         requireOk(
-          admin &&
+          canReview &&
             b.evidence?.trim().length >= 10 &&
             b.screen?.trim().length >= 10,
-          'Admin, signed consent and DNC evidence required',
+          'Authorized reviewer, signed consent and DNC evidence required',
         );
         requireOk(
           !(await rows(run, 'SELECT FROM vm_block WHERE phone=$1', [n])).length,
@@ -504,6 +513,10 @@ export async function poll(tx = transaction) {
   });
 }
 export function startVoicemail() {
+  reviewerId(q).then(
+    id => console.info('CRM voicemail dedicated reviewer matched:', id !== null),
+    () => console.warn('CRM voicemail reviewer lookup unavailable'),
+  );
   // Report only fixed status labels. Never log credentials or provider responses.
   const report = (lookup) => console.info('CRM voicemail readiness', JSON.stringify({
     lookup,

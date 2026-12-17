@@ -119,7 +119,7 @@ test('role checks, audio round-trip, number block, cancellation', async (t) => {
  CREATE TABLE crm_lead_notes(submission_id text,note_type text,body text,created_by text);
  CREATE TABLE crm_sms_messages(direction text,from_number text,body text);
  CREATE TABLE service_users(id int,username text,role text,active boolean);
- INSERT INTO service_users VALUES(1,'rep','sales',true),(2,'owner','owner',true);
+ INSERT INTO service_users VALUES(1,'rep','sales',true),(2,'owner','owner',true),(3,'Steve','sales',true),(4,'steve2','sales',true);
  INSERT INTO crm_website_leads VALUES('a','4125550111',null),('b','4125550111',null);`,
   );
   const query = db.query.bind(db),
@@ -179,6 +179,15 @@ test('role checks, audio round-trip, number block, cancellation', async (t) => {
     screen: 'DNC evidence',
   };
   const bulk = {...evidence, attested:true, targets:['a','b'].map(id=>({id,phone:'4125550111'}))};
+  const steve = await request('library', {}, 3);
+  assert.equal(steve.canReview, true);
+  assert.equal(steve.admin, false);
+  assert.ok((await request('verify', {}, 3)).error);
+  assert.ok((await request('bulk-clearance', {...bulk,canReview:true}, 4)).error);
+  assert.equal((await request('bulk-clearance', {...bulk,screen:'Separate DNC report'}, 3)).saved,2);
+  assert.ok((await request('permission', {...evidence,screen:'Separate DNC report'}, 3)).ok);
+  await query('UPDATE service_users SET active=false WHERE id=3');
+  assert.ok((await request('bulk-clearance',bulk,3)).error);
   const record = (body=bulk) => request('bulk-clearance',body,2);
   assert.ok((await request('bulk-clearance',bulk)).error);
   assert.ok((await record({...bulk,screen:''})).error);
