@@ -87,7 +87,9 @@ async function sly(fields) {
 }
 export async function credits() {
   const s = await sly({ remain_message: '1' });
-  const m = s.match(/^remaining messages=(\d+)\s+pending messages=(\d+)$/i);
+  const m = s.replace(/<br\s*\/?\s*>/gi, ' ').trim().match(
+    /^remaining messages\s*=\s*(\d+)\s+pending messages\s*=\s*(\d+)$/i,
+  );
   return m ? Math.max(0, +m[1] - m[2]) : null;
 }
 const rows = async (run, sql, args = []) => (await run(sql, args)).rows;
@@ -454,7 +456,17 @@ export async function poll(tx = transaction) {
   });
 }
 export function startVoicemail() {
-  if (!configured()) return;
+  // Report only fixed status labels. Never log credentials or provider responses.
+  const report = (lookup) => console.info('CRM voicemail readiness', JSON.stringify({
+    lookup,
+    rateConfigured: Number.isFinite(price()) && price() > 0,
+    sendingEnabled: enabled(),
+  }));
+  if (!configured()) return report('missing credentials');
+  credits().then(
+    (n) => report(n === null ? 'unrecognized response' : n > 0 ? 'credits available' : 'zero available'),
+    () => report('lookup failed'),
+  );
   setInterval(() => {
     poll().catch(() => {});
     dispatch().catch(() => {});
