@@ -249,3 +249,10 @@ test('balance variants and error handling', async () => {
   assert.equal(parseBalance('Invalid login').balance, undefined);
   assert.equal(parseBalance('remaining messages=10').balance, undefined);
 });
+
+test('normalize provider reports and expose only safe failure categories',async()=>{
+  const {deliveryRows}=await import('../voicemail.js');
+  assert.deepEqual(deliveryRows('10 | 4125550100 | OK |<br/>11 | 4125550101 | Failure | Unable to Detect VM | private<br>11 | 4125550102 | OK |', '11'),[
+    {number:'4125550101',status:'failed',detail:'voicemail not detected'},
+    {number:'4125550102',status:'delivered',detail:'provider reported delivery'}]);
+});

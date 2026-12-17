@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS vm_clearance(lead text,phone text, evidence text NOT 
 CREATE TABLE IF NOT EXISTS vm_block(phone text PRIMARY KEY,actor text NOT NULL,at timestamptz DEFAULT now());
 CREATE TABLE IF NOT EXISTS vm_jobs(id uuid PRIMARY KEY,audio uuid REFERENCES vm_audio,actor text NOT NULL,due timestamptz NOT NULL,price numeric NOT NULL);
 CREATE TABLE IF NOT EXISTS vm_targets(job uuid REFERENCES vm_jobs,lead text,phone text,status text DEFAULT 'queued',ticket uuid,expires timestamptz,sid text,checked timestamptz,PRIMARY KEY(job,phone));
+ALTER TABLE vm_targets ADD COLUMN IF NOT EXISTS detail text;
 CREATE INDEX IF NOT EXISTS vm_due ON vm_targets(status,job);
 CREATE INDEX IF NOT EXISTS vm_phone ON vm_targets(phone);
 CREATE INDEX IF NOT EXISTS vm_ticket ON vm_targets(ticket);`;
@@ -289,7 +290,7 @@ export function router(guard, { query: q, tx: transaction } = storage) {
     recordings: await rows(q, 'SELECT id,name FROM vm_audio ORDER BY name'),
     history: await rows(
       q,
-      `SELECT j.id,j.due,a.name,t.status,count(*) total FROM vm_jobs j JOIN vm_audio a ON j.audio=a.id JOIN vm_targets t ON t.job=j.id GROUP BY j.id,a.name,t.status ORDER BY due DESC LIMIT 50`,
+      `SELECT j.id,j.due,a.name,t.status,t.detail,count(*) total FROM vm_jobs j JOIN vm_audio a ON j.audio=a.id JOIN vm_targets t ON t.job=j.id GROUP BY j.id,a.name,t.status,t.detail ORDER BY due DESC LIMIT 50`,
     ),
   }));
   route('/self-review', async (b,user) => {
@@ -532,13 +533,57 @@ export async function dispatch(tx = transaction) {
       ticket +
       '.wav',
   }).catch(() => '');
-  const m = reply.match(/^OK\s+session_id=(\d+)\s+number of phone=(\d+)$/i);
+  const m = reply.replace(/<br\s*\/?\s*>/gi,' ').trim().match(/^OK\s+session_id=(\d+)\s+number of phone=(\d+)$/i);
   const sid = m && +m[2] === batch.length ? m[1] : null;
   await tx(async (run) => {
     for (const t of batch)
       await finish(run, t, sid ? 'submitted' : 'unknown', sid);
   });
 }
+// Never log raw replies, session IDs, media tickets, phone numbers or credentials.
+function failureCategory(reason) {
+  if (/caller.?id/i.test(reason)) return 'caller ID rejected';
+  if (/do not (dial|call)|opt.?out/i.test(reason)) return 'provider suppression';
+  if (/full|not set.?up/i.test(reason)) return 'mailbox full or unavailable';
+  if (/detect|no voice.?mail/i.test(reason)) return 'voicemail not detected';
+  if (/cover|carrier|landline|wireless|mobile/i.test(reason)) return 'carrier or coverage';
+  if (/audio|wav|file|url/i.test(reason)) return 'recording unavailable';
+  if (/busy/i.test(reason)) return 'busy';
+  return 'provider failure';
+}
+
+export function deliveryRows(report, sid) {
+  const result = [];
+  for (const line of report.replace(/<br\s*\/?\s*>/gi,'\n').split('\n')) {
+    const [session,n,state,reason=''] = line.split('|').map(v=>v.trim());
+    if (session !== sid || !/^(ok|failure)$/i.test(state) || !valid(phone(n))) continue;
+    const delivered = /^ok$/i.test(state);
+    result.push({number:phone(n), status:delivered?'delivered':'failed',
+      detail:delivered?'provider reported delivery':failureCategory(reason)});
+  }
+  return result;
+}
+
+async function inspectSelfTest() {
+  if (!selfMode()) return;
+  const [t] = await rows(q,`SELECT t.status,t.sid,t.phone,j.due FROM vm_targets t
+    JOIN vm_jobs j ON j.id=t.job WHERE t.lead IS NULL AND t.phone=$1 ORDER BY j.due DESC LIMIT 1`,[selfNumber()]);
+  const report = detail => console.info('CRM self-test diagnostic',detail);
+  if (!t) return report('no saved test');
+  if (!['queued','sending','unknown','submitted','failed','delivered','price changed','suppressed','cancelled'].includes(t.status)) return;
+  report(t.status);
+  if (t.sid) {
+    const raw = await sly({c_option:'campaign_result',session_id:t.sid});
+    const row = deliveryRows(raw,t.sid).find(x=>x.number===t.phone);
+    report(row?.detail || 'no matching provider result');
+    if (row && t.status==='failed') await q("UPDATE vm_targets SET detail=$2 WHERE sid=$1 AND lead IS NULL AND status='failed'",[t.sid,row.detail]);
+  } else if (t.status==='unknown' || t.status==='sending') {
+    const date = new Date(t.due).toISOString().slice(0,10);
+    const raw = await sly({c_option:'campaign_by_date',date});
+    report(/\d{6,}/.test(raw)?'possible sessions on test date':/error/i.test(raw)?'session search error':'no session IDs found');
+  }
+}
+
 export async function poll(tx = transaction) {
   if (!configured()) return;
   const sid = await tx(async (run) => {
@@ -553,15 +598,16 @@ export async function poll(tx = transaction) {
   if (!sid) return;
   const report = await sly({ c_option: 'campaign_result', session_id: sid });
   await tx(async (run) => {
-    for (const line of report.split('\n')) {
-      const [session, n, status] = line.split('|').map((v) => v.trim());
-      if (session !== sid || !['OK', 'Failure'].includes(status)) continue;
+    for (const {number:n,status,detail} of deliveryRows(report,sid)) {
       const [t] = await rows(
         run,
         "SELECT * FROM vm_targets WHERE sid=$1 AND phone=$2 AND status='submitted' FOR UPDATE",
         [sid, phone(n)],
       );
-      if (t) await finish(run, t, status === 'OK' ? 'delivered' : 'failed');
+      if (t) {
+        await finish(run,t,status);
+        await run('UPDATE vm_targets SET detail=$3 WHERE job=$1 AND phone=$2',[t.job,t.phone,detail]);
+      }
     }
   });
 }
@@ -578,6 +624,7 @@ export function startVoicemail() {
     selfTestConfigured: selfMode(),
   }));
   if (!configured()) return report('missing credentials');
+  inspectSelfTest().catch(()=>console.warn('CRM self-test diagnostic lookup unavailable'));
   lookupBalance().then(
     ({reason, balance}) => report(reason || (balance > 0 ? 'credits available' : 'zero available')),
     () => report('lookup failed'),
