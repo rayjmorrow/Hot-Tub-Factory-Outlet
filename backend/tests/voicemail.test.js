@@ -199,3 +199,12 @@ test('role checks, audio round-trip, number block, cancellation', async (t) => {
   assert.equal((await request('review', b)).count, 0);
   assert.ok((await request('permission', evidence, 2)).error);
 });
+
+test('balance variants and error handling', async () => {
+  const { parseBalance } = await import('../voicemail.js');
+  assert.equal(parseBalance('remaining messages=1,500<br>pending messages=50').balance, 1450);
+  assert.equal(parseBalance('{"remaining_messages":150,"pending_messages":0}').balance, 150);
+  assert.equal(parseBalance('remaining messages=0 | pending messages=0').balance, 0);
+  assert.equal(parseBalance('Invalid login').balance, undefined);
+  assert.equal(parseBalance('remaining messages=10').balance, undefined);
+});

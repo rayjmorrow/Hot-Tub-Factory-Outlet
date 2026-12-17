@@ -85,12 +85,28 @@ async function sly(fields) {
   if (!r.ok) throw Error();
   return (await r.text()).trim();
 }
+export function parseBalance(raw) {
+  const s = raw.replace(/<br\s*\/?\s*>/gi, ' ').replace(/&nbsp;/gi, ' ').trim();
+  if (/invalid|unauthori|denied|incorrect|password|authentication|log[ -]?in|bad user/i.test(s))
+    return { reason: 'authentication error' };
+  if (/^\s*(error|fail)|blocked|disabled|not verified/i.test(s))
+    return { reason: 'provider error' };
+  const remaining = s.match(/\bremain(?:ing)?[ _-]*(?:messages?|credits?)["']?\s*[:=]\s*["']?([\d,]+)(?![\d.])/i);
+  const pending = s.match(/\bpending[ _-]*(?:messages?|credits?)["']?\s*[:=]\s*["']?([\d,]+)(?![\d.])/i);
+  const number = m => m && /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(m[1].replace(/,$/, ''))
+    ? Number(m[1].replaceAll(',', '')) : NaN;
+  if (Number.isSafeInteger(number(remaining)) && Number.isSafeInteger(number(pending)))
+    return { balance: Math.max(0, number(remaining) - number(pending)) };
+  if (remaining) return { reason: 'pending count missing' };
+  if (!s) return { reason: 'empty reply' };
+  if (/remaining|pending|credits|messages/i.test(s)) return { reason: 'unexpected balance fields' };
+  return { reason: s.startsWith('<') ? 'web page' : 'unexpected reply' };
+}
+async function lookupBalance() {
+  return parseBalance(await sly({ remain_message: '1' }));
+}
 export async function credits() {
-  const s = await sly({ remain_message: '1' });
-  const m = s.replace(/<br\s*\/?\s*>/gi, ' ').trim().match(
-    /^remaining messages\s*=\s*(\d+)\s+pending messages\s*=\s*(\d+)$/i,
-  );
-  return m ? Math.max(0, +m[1] - m[2]) : null;
+  return (await lookupBalance()).balance ?? null;
 }
 const rows = async (run, sql, args = []) => (await run(sql, args)).rows;
 const requireOk = (condition, message) => {
@@ -463,8 +479,8 @@ export function startVoicemail() {
     sendingEnabled: enabled(),
   }));
   if (!configured()) return report('missing credentials');
-  credits().then(
-    (n) => report(n === null ? 'unrecognized response' : n > 0 ? 'credits available' : 'zero available'),
+  lookupBalance().then(
+    ({reason, balance}) => report(reason || (balance > 0 ? 'credits available' : 'zero available')),
     () => report('lookup failed'),
   );
   setInterval(() => {
