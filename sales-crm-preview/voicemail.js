@@ -1,0 +1,314 @@
+(() => {
+  const dialog = document.createElement('dialog');
+  dialog.id = 'voicePanel';
+  dialog.innerHTML = `<style>
+#voicePanel{width:min(560px,95vw);max-height:90dvh;overflow:auto;padding:20px;border:0;border-radius:16px;color:#143752}
+#voicePanel::backdrop{background:#09233c99}
+#voicePanel :is(input,select,audio){display:block;box-sizing:border-box;width:100%;margin:6px 0 12px}
+#voicePanel summary{cursor:pointer;font-weight:bold;padding:12px 0}
+#voicePanel button{margin:4px 3px 4px 0;min-height:42px}
+#voicePanel h2{margin:6px 0}#voicePanel p{line-height:1.45}
+#voicePanel output{display:block;color:#87480c;padding:8px 0}
+#voicePanel article{padding:10px 0;border-top:1px solid #dde6ee;overflow-wrap:anywhere}
+</style>
+<button class="btn secondary" style="float:right" data-id="close">Close</button>
+<h2>Ringless Voicemail</h2><p data-id="info"></p>
+<details data-id="studio"><summary>Record or upload a message</summary>
+<p>Over 5 seconds, up to 90 seconds. Include your business name and opt-out instructions.</p>
+<button class="btn secondary" data-id="mic">Record</button>
+<label>Or upload audio<input type="file" accept="audio/*" data-id="file"></label>
+<audio controls data-id="sample"></audio>
+<label>Recording name<input maxlength="80" data-id="name" placeholder="Showroom follow-up"></label>
+<button class="btn primary" data-id="save">Save recording</button></details>
+<label>Saved recording<select data-id="audio"></select></label><audio data-id="player" controls></audio>
+<label>Send time · local time, leave blank for immediate delivery<input type="datetime-local" data-id="due"></label>
+<button class="btn secondary" data-id="review">Review recipients & cost</button>
+<p data-id="quote"></p><button class="btn primary" data-id="send" disabled>Confirm campaign</button>
+<output role="status"></output>
+<details data-id="permissions"><summary>Consent & opt-out</summary>
+<button class="btn secondary" data-id="block">Opt this number out</button>
+<div data-id="admin"><p>Only clear this number after verifying signed consent naming HTFO and authorizing prerecorded marketing calls, and checking current federal, state and internal do-not-call lists.</p>
+<label>Signed consent evidence and date<input data-id="evidence"></label>
+<label>DNC clearance reference and date<input data-id="screen"></label>
+<button class="btn secondary" data-id="clear">Attest to consent & clearance</button></div></details>
+<button class="btn secondary" data-id="verify">Check Twilio voice route</button>
+<details><summary>Recent campaigns</summary><div data-id="history"></div></details>`;
+  document.body.append(dialog);
+  const el = (id) => dialog.querySelector('[data-id="' + id + '"]');
+  const status = (msg) => (dialog.querySelector('output').textContent = msg);
+  const post = (path, data = {}) =>
+    api('/crm/v1/voicemail/' + path, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  let ids,
+    lead,
+    recorder,
+    wav,
+    quote,
+    version = 0;
+  function reset() {
+    version++;
+    quote = null;
+    el('send').disabled = true;
+    el('quote').textContent = '';
+  }
+  function action(id, fn) {
+    el(id).onclick = async () => {
+      const button = el(id);
+      button.disabled = true;
+      status('');
+      try {
+        await fn();
+      } catch (e) {
+        status(e.message);
+      } finally {
+        button.disabled = id === 'send' && !quote;
+      }
+    };
+  }
+  async function listen() {
+    reset();
+    const audio = el('audio').value;
+    el('player').removeAttribute('src');
+    if (!audio) return;
+    const data = await post('listen', { audio });
+    if (el('audio').value === audio)
+      el('player').src = 'data:audio/wav;base64,' + data.data;
+  }
+  async function refresh(selected) {
+    const d = await post('library');
+    el('info').textContent =
+      ids.length +
+      ' selected · Caller ID ' +
+      (d.caller || 'unavailable') +
+      ' · Sending ' +
+      d.mode;
+    el('admin').hidden = el('verify').hidden = !d.admin;
+    el('audio').replaceChildren(
+      new Option('Choose a recording', ''),
+      ...d.recordings.map((a) => new Option(a.name, a.id)),
+    );
+    el('audio').value = selected || '';
+    el('history').replaceChildren(
+      ...d.history.map((h) => {
+        const item = document.createElement('article');
+        item.textContent =
+          new Date(h.due).toLocaleString() +
+          ' · ' +
+          h.name +
+          ' · ' +
+          h.total +
+          ' ' +
+          h.status +
+          ' · ' +
+          h.id.slice(0, 8);
+        if (h.status === 'queued') {
+          const cancel = document.createElement('button');
+          cancel.className = 'btn secondary';
+          cancel.textContent = 'Cancel pending';
+          cancel.onclick = async () => {
+            if (!confirm('Cancel the remaining queued voicemails?')) return;
+            try {
+              const r = await post('cancel', { id: h.id });
+              status(r.cancelled + ' cancelled.');
+              await refresh(el('audio').value);
+            } catch (e) {
+              status(e.message);
+            }
+          };
+          item.append(' ', cancel);
+        }
+        return item;
+      }),
+    );
+    await listen();
+  }
+  async function open(id) {
+    lead = id;
+    ids = id ? [id] : filtered().map((l) => l.submission_id);
+    reset();
+    wav = null;
+    for (const field of ['evidence', 'screen', 'name', 'file', 'due'])
+      el(field).value = '';
+    el('sample').removeAttribute('src');
+    el('permissions').hidden = !id;
+    el('admin').hidden = el('verify').hidden = true;
+    el('info').textContent = 'Loading…';
+    dialog.showModal();
+    status('');
+    try {
+      await refresh();
+    } catch (e) {
+      status(e.message);
+    }
+  }
+  document.getElementById('vmSingle').onclick = () => open(current);
+  document.getElementById('vmBulk').onclick = () => open(null);
+  el('close').onclick = () => dialog.close();
+  dialog.onclose = () => {
+    reset();
+    if (recorder?.state === 'recording') recorder.stop();
+    for (const a of dialog.querySelectorAll('audio')) a.pause();
+  };
+  el('audio').onchange = () => listen().catch((e) => status(e.message));
+  el('due').oninput = reset;
+  action('verify', async () =>
+    status(
+      (await post('verify')).voice
+        ? 'Twilio owns this voice-enabled number and has a route. Test a callback before use.'
+        : 'Could not verify ownership and voice routing.',
+    ),
+  );
+  for (const op of ['block', 'clear'])
+    action(op, async () => {
+      if (
+        !lead ||
+        !confirm(
+          op === 'block'
+            ? 'Block this phone number for voicemail?'
+            : 'Confirm consent and DNC evidence for this number?',
+        )
+      )
+        return;
+      reset();
+      await post('permission', {
+        lead,
+        block: op === 'block',
+        evidence: el('evidence').value,
+        screen: el('screen').value,
+      });
+      status(op === 'block' ? 'Number opted out.' : 'Review recorded.');
+    });
+  action('review', async () => {
+    reset();
+    const v = version,
+      audio = el('audio').value;
+    if (!audio || !ids.length)
+      return status('Select a recording and at least one lead.');
+    const due = el('due').value
+      ? new Date(el('due').value).toISOString()
+      : null;
+    if (due && Date.parse(due) <= Date.now())
+      return status('Choose a future time.');
+    const r = await post('review', { ids, audio });
+    if (v !== version) return;
+    el('quote').textContent =
+      r.count +
+      ' eligible · ' +
+      (ids.length - r.count) +
+      ' excluded (permissions, duplicates or sending restrictions) · ' +
+      (r.balance ?? 'Unknown') +
+      ' available credits · Up to ' +
+      r.count +
+      ' credits · ' +
+      (r.price ? '$' + (r.price * r.count).toFixed(2) : 'Rate unavailable');
+    if (!r.ready)
+      return status(
+        'Sending blocked. Check verification, audience and credits.',
+      );
+    quote = { ids, audio, due, id: crypto.randomUUID(), ...r };
+    el('send').disabled = false;
+  });
+  action('send', async () => {
+    if (
+      !quote ||
+      !confirm(
+        el('quote').textContent +
+          '\nQueue ' +
+          (quote.due ? new Date(quote.due).toLocaleString() : 'now') +
+          '?',
+      )
+    )
+      return;
+    const request = quote;
+    reset();
+    const result = await post('send', request);
+    status('Queued · ' + result.id);
+    await refresh(request.audio);
+  });
+  // Convert browser recordings and uploads to mono 8 kHz PCM WAV.
+  async function prepare(blob) {
+    wav = null;
+    el('sample').removeAttribute('src');
+    if (!blob || blob.size > 25000000)
+      throw Error('Choose an audio file under 25 MB.');
+    const ctx = new OfflineAudioContext(1, 1, 8000);
+    const audio = await ctx.decodeAudioData(await blob.arrayBuffer());
+    if (audio.duration <= 5 || audio.duration > 90)
+      throw Error('Use more than 5 and up to 90 seconds.');
+    const pcm = new DataView(new ArrayBuffer(44 + audio.length * 2));
+    const str = (i, s) =>
+      [...s].forEach((c, j) => pcm.setUint8(i + j, c.charCodeAt(0)));
+    str(0, 'RIFF');
+    str(8, 'WAVEfmt ');
+    str(36, 'data');
+    for (const [i, x] of [
+      [4, pcm.byteLength - 8],
+      [16, 16],
+      [24, 8000],
+      [28, 16000],
+      [40, pcm.byteLength - 44],
+    ])
+      pcm.setUint32(i, x, true);
+    for (const [i, x] of [
+      [20, 1],
+      [22, 1],
+      [32, 2],
+      [34, 16],
+    ])
+      pcm.setUint16(i, x, true);
+    const tracks = Array.from({ length: audio.numberOfChannels }, (_, i) =>
+      audio.getChannelData(i),
+    );
+    for (let i = 0; i < audio.length; i++) {
+      const x = tracks.reduce((s, t) => s + t[i], 0) / tracks.length;
+      pcm.setInt16(44 + i * 2, 32767 * Math.min(1, Math.max(-1, x)), true);
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      el('sample').src = reader.result;
+      wav = reader.result.split(',')[1];
+      status('Preview ready.');
+    };
+    reader.readAsDataURL(new Blob([pcm], { type: 'audio/wav' }));
+  }
+  el('file').onchange = (e) =>
+    prepare(e.target.files[0]).catch((e) => status(e.message));
+  action('mic', async () => {
+    if (recorder?.state === 'recording') return recorder.stop();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const stop = () => stream.getTracks().forEach((t) => t.stop());
+    if (!dialog.open) return stop();
+    try {
+      const rec = (recorder = new MediaRecorder(stream)),
+        chunks = [];
+      rec.ondataavailable = (e) => chunks.push(e.data);
+      rec.onstop = () => {
+        stop();
+        el('mic').textContent = 'Record';
+        if (dialog.open)
+          prepare(new Blob(chunks, { type: rec.mimeType })).catch((e) =>
+            status(e.message),
+          );
+      };
+      rec.start();
+      wav = null;
+      el('mic').textContent = 'Stop recording';
+      setTimeout(() => {
+        if (rec.state === 'recording') rec.stop();
+      }, 89000);
+    } catch (e) {
+      stop();
+      throw e;
+    }
+  });
+  action('save', async () => {
+    if (!wav || !el('name').value.trim())
+      return status('Record or upload audio and give it a name.');
+    const result = await post('save', { data: wav, name: el('name').value });
+    await refresh(result.id);
+    el('studio').open = false;
+    status('Recording saved.');
+  });
+})();
