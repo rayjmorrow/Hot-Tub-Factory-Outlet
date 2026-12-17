@@ -1,3 +1,4 @@
+import {verify,router as voicemailRouter,migrate as migrateVoicemail,startVoicemail} from './voicemail.js'
 import mms,{initMms,processMms} from './mms.js';
 import {ensure as ensureServiceMessages} from './service-messaging-routes.js';
 import {ensureSmsTable} from './crm-routes.js';
@@ -142,6 +143,7 @@ app.use('/api/service',legacySalesRoutes);
 app.use('/api/service',fulfillmentRoutes);
 app.use('/api/service',customerImportRoutes);
 app.use('/api/service',crmRoutes);
+app.use('/api/service/crm/v1/voicemail',voicemailRouter(crmV1Routes.crmGuard));
 app.use('/api/service',crmV1Routes);
 app.use('/api/service/htfo-pos',htfoInventoryPosRoutes);
 app.use('/api/service',htfoCommissionPreviewRoutes);
@@ -202,6 +204,9 @@ try{
   await ensureServiceMessages();
   await initMms();
   await ensureCrmSchema();
+  await migrateVoicemail();
+  startVoicemail();
+  verify().then(ok=>console.log('CRM sales voice route configured:',ok)).catch(()=>console.warn('CRM sales voice route check unavailable'));
   await ensureEmailTrackingSchema();
   await ensureBootstrapAdmin();
   await ensureInventoryOperations().then(()=>console.log('HTFO inventory schema checked')).catch(e=>console.error('HTFO inventory schema needs attention:',e));

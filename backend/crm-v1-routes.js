@@ -20,6 +20,7 @@ const secret=()=>{if(!process.env.SERVICE_JWT_SECRET)throw new Error('SERVICE_JW
 function auth(req,res,next){try{const raw=(req.headers.authorization||'').replace(/^Bearer\s+/i,'');if(!raw)return res.status(401).json({error:'Login required'});req.user=jwt.verify(raw,secret());next()}catch{return res.status(401).json({error:'Session expired or invalid'})}}
 function role(req,res,next){if(!['admin','owner','manager','service_manager','sales'].includes(String(req.user?.role||'').toLowerCase()))return res.status(403).json({error:'CRM access requires a sales or management role'});next()}
 const guard=[auth,role];
+router.crmGuard=guard;
 const isManager=req=>['admin','owner','manager','service_manager'].includes(String(req.user?.role||'').toLowerCase());
 const sid=()=>String(process.env.TWILIO_ACCOUNT_SID||'').trim();
 const token=()=>String(process.env.TWILIO_AUTH_TOKEN||'').trim();
