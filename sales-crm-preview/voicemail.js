@@ -27,7 +27,7 @@
 <output role="status"></output>
 <details data-id="permissions"><summary>Consent & opt-out</summary>
 <button class="btn secondary" data-id="block">Opt this number out</button>
-<div data-id="admin"><p>Only clear this number after verifying signed consent naming HTFO and authorizing prerecorded marketing calls, and checking current federal, state and internal do-not-call lists.</p>
+<div data-id="admin"><p>Only clear selected numbers after verifying signed consent naming HTFO and authorizing prerecorded marketing calls, and checking current federal, state and internal do-not-call lists.</p>
 <label>Signed consent evidence and date<input data-id="evidence"></label>
 <label>DNC clearance reference and date<input data-id="screen"></label>
 <button class="btn secondary" data-id="clear">Attest to consent & clearance</button></div></details>
@@ -41,7 +41,7 @@
       method: 'POST',
       body: JSON.stringify(data),
     });
-  let ids,
+  let targets, ids,
     lead,
     recorder,
     wav,
@@ -85,6 +85,7 @@
       ' · Sending ' +
       d.mode;
     el('admin').hidden = el('verify').hidden = !d.admin;
+    el('permissions').hidden = !lead && !d.admin;
     el('audio').replaceChildren(
       new Option('Choose a recording', ''),
       ...d.recordings.map((a) => new Option(a.name, a.id)),
@@ -126,7 +127,11 @@
   }
   async function open(id) {
     lead = id;
-    ids = id ? [id] : filtered().map((l) => l.submission_id);
+    targets = id ? [] : filtered().map(l => ({id:l.submission_id, phone:l.phone}));
+    ids = id ? [id] : targets.map(t => t.id);
+    el('block').hidden = !id;
+    el('permissions').querySelector('summary').textContent = id ? 'Consent & opt-out' : 'Bulk consent & DNC review';
+    el('clear').textContent = id ? 'Attest to consent & clearance' : 'Record review for ' + ids.length + ' leads';
     reset();
     wav = null;
     for (const field of ['evidence', 'screen', 'name', 'file', 'due'])
@@ -162,6 +167,18 @@
   );
   for (const op of ['block', 'clear'])
     action(op, async () => {
+      if (!lead && op === 'clear') {
+        const evidence = el('evidence').value.trim();
+        const screen = el('screen').value.trim();
+        if (!targets.length || evidence.length < 10 || screen.length < 10)
+          return status('Select leads and enter both dated references (10 or more characters each).');
+        if (!confirm('I verified signed consent for HTFO prerecorded marketing calls and current DNC clearance for all ' + targets.length + ' selected leads. Save review without sending?')) return;
+        reset();
+        const result = await post('bulk-clearance', {targets, evidence, screen, attested:true});
+        status(result.saved + ' reviews saved · ' + result.skipped + ' skipped (unchanged, unavailable or opted out). No messages sent.');
+        el('permissions').open = false;
+        return;
+      }
       if (
         !lead ||
         !confirm(
