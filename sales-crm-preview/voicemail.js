@@ -84,8 +84,10 @@
       (d.caller || 'unavailable') +
       ' · Sending ' +
       d.mode;
-    el('admin').hidden = el('verify').hidden = !d.admin;
-    el('permissions').hidden = !lead && (!d.admin || !ids.length);
+    const canReview = d.canReview ?? d.admin;
+    el('admin').hidden = !canReview;
+    el('verify').hidden = !d.admin;
+    el('permissions').hidden = !lead && (!canReview || !ids.length);
     if (!ids.length) el('info').textContent = 'No matching leads. Close this window and check your filters or selected rows. You can still save recordings.';
     el('audio').replaceChildren(
       new Option('Choose a recording', ''),
