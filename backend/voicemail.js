@@ -576,7 +576,12 @@ async function inspectSelfTest() {
     const raw = await sly({c_option:'campaign_result',session_id:t.sid});
     const row = deliveryRows(raw,t.sid).find(x=>x.number===t.phone);
     report(row?.detail || 'no matching provider result');
-    if (row && t.status==='failed') await q("UPDATE vm_targets SET detail=$2 WHERE sid=$1 AND lead IS NULL AND status='failed'",[t.sid,row.detail]);
+    if (row) {
+      const updated = await q(`UPDATE vm_targets SET status=$3,detail=$4,checked=now()
+        WHERE sid=$1 AND phone=$2 AND lead IS NULL AND status IN ('submitted',$3)
+        RETURNING status`,[t.sid,t.phone,row.status,row.detail]);
+      if (updated.rowCount === 1) report('saved ' + row.status);
+    }
   } else if (t.status==='unknown' || t.status==='sending') {
     const date = new Date(t.due).toISOString().slice(0,10);
     const raw = await sly({c_option:'campaign_by_date',date});
