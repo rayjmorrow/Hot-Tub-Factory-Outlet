@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import {
   schema,
   fingerprint,
-  enqueue,
+  enqueue, queueSelf,
   dispatch,
   poll,
   audience,
@@ -68,6 +68,20 @@ test('mock provider, screening, batching, history and no paid replay', async (t)
     return new Response('OK session_id=99 number of phone=250');
   });
   await assert.rejects(tx((r) => enqueue(r, b, 'sales')));
+  process.env.RVM_MODE='self-test';
+  process.env.RVM_TEST_NUMBERS='4125550111';
+  await db.exec("CREATE TABLE service_users(id int,username text,role text,active boolean);INSERT INTO service_users VALUES(1,'steve','sales',true)");
+  const self = {audio,confirmed:true,destination:'4125550111',price:0.05};
+  await assert.rejects(tx(r=>enqueue(r,b,'steve')));
+  await assert.rejects(tx(r=>queueSelf(r,self,'other')));
+  await assert.rejects(tx(r=>queueSelf(r,{...self,destination:'4125550222'},'steve')));
+  await assert.rejects(tx(r=>queueSelf(r,{...self,confirmed:false},'steve')));
+  await tx(r=>queueSelf(r,self,'steve'));
+  await assert.rejects(tx(r=>queueSelf(r,self,'steve')));
+  await dispatch(tx);
+  assert.deepEqual(paid,[['4125550111']]);
+  await db.exec('DELETE FROM vm_targets; DELETE FROM vm_jobs');
+  paid.length=0;
   process.env.RVM_MODE = 'test';
   process.env.RVM_TEST_NUMBERS = '4125550002';
   assert.equal((await audience(run, ids, audio)).size, 1);

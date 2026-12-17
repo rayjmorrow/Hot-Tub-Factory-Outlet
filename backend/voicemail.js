@@ -38,6 +38,42 @@ const enabled = () =>
   (env.RVM_MODE !== 'production' || env.RVM_TEST_PASSED === 'true') &&
   Number.isFinite(price()) &&
   price() > 0;
+const selfNumber = () => phone(env.RVM_TEST_NUMBERS);
+const selfMode = () => env.RVM_MODE === 'self-test' && configured() &&
+  env.RVM_RECIPIENTS_VERIFIED === 'true' && valid(caller()) &&
+  caller() === env.RVM_VERIFIED_NUMBER && valid(selfNumber()) &&
+  caller() !== selfNumber() && Number.isFinite(price()) && price() > 0;
+
+async function selfAllowed(run, actor, audio, job = null) {
+  if (!selfMode()) return false;
+  const id = await reviewerId(run);
+  if (id == null) return false;
+  const [user] = await rows(run,'SELECT username FROM service_users WHERE active AND id=$1',[id]);
+  if (user?.username !== actor) return false;
+  const blocked = await rows(run,`SELECT 1 WHERE
+    EXISTS(SELECT FROM vm_block WHERE phone=$1) OR
+    EXISTS(SELECT FROM crm_sms_messages WHERE lower(direction) LIKE 'inbound%'
+      AND right(regexp_replace(from_number,'[^0-9]','','g'),10)= $1
+      AND lower(trim(body)) ~ '^(stop|quit|end|cancel|unsubscribe|stopall|revoke|opt out|dnc|do not call)[.! ]*$') OR
+    EXISTS(SELECT FROM vm_targets t JOIN vm_jobs j ON j.id=t.job WHERE t.phone=$1
+      AND t.job IS DISTINCT FROM $3::uuid AND t.status NOT IN ('cancelled','suppressed')
+      AND (j.audio=$2 OR t.status IN ('queued','sending','unknown','submitted')))`,
+    [selfNumber(),audio,job]);
+  return !blocked.length;
+}
+
+export async function queueSelf(run, b, actor) {
+  await run('SELECT pg_advisory_xact_lock(793501)');
+  requireOk(b.confirmed === true && b.destination === selfNumber() && b.price === price()
+    && await selfAllowed(run,actor,b.audio), 'Test unavailable. Check the destination, opt-outs and recent campaigns.');
+  requireOk(await verify() && await credits() >= 1, 'Check Twilio routing and available credits.');
+  const id = randomUUID();
+  await run('INSERT INTO vm_jobs VALUES($1,$2,$3,now(),$4)', [id,b.audio,actor,price()]);
+  // NULL lead isolates internal tests from customer records and campaigns.
+  await run('INSERT INTO vm_targets(job,lead,phone) VALUES($1,NULL,$2)', [id,selfNumber()]);
+  return {id};
+}
+
 export async function verify() {
   const sid = env.TWILIO_ACCOUNT_SID,
     key = env.TWILIO_AUTH_TOKEN;
@@ -245,6 +281,7 @@ export function router(guard, { query: q, tx: transaction } = storage) {
     });
   route('/library', async (b, user, admin, canReview) => ({
     canReview,
+    selfTest: selfMode() && canReview && !admin ? selfNumber() : null,
     admin,
     enabled: enabled(),
     mode: enabled() ? env.RVM_MODE : 'disabled',
@@ -255,6 +292,13 @@ export function router(guard, { query: q, tx: transaction } = storage) {
       `SELECT j.id,j.due,a.name,t.status,count(*) total FROM vm_jobs j JOIN vm_audio a ON j.audio=a.id JOIN vm_targets t ON t.job=j.id GROUP BY j.id,a.name,t.status ORDER BY due DESC LIMIT 50`,
     ),
   }));
+  route('/self-review', async (b,user) => {
+    requireOk(await selfAllowed(q,user,b.audio), 'Check opt-outs and recent campaigns. Each recording can be tested once.');
+    const balance = await credits();
+    requireOk(balance >= 1, 'Insufficient or unavailable credits');
+    return {balance, destination:selfNumber(), price:price()};
+  });
+  route('/self-send', (b,user) => transaction(run=>queueSelf(run,b,user)));
   route('/verify', async (b, user, admin) => {
     requireOk(admin, 'Administrator required');
     return { voice: await verify() };
@@ -411,7 +455,7 @@ async function finish(run, t, status, sid = null) {
   await note(run, t.lead, status + ' · ' + t.job, 'Slybroadcast');
 }
 export async function dispatch(tx = transaction) {
-  if (!enabled()) return;
+  if (!enabled() && !selfMode()) return;
   const ticket = randomUUID();
   const batch = await tx(async (run) => {
     if (
@@ -430,7 +474,7 @@ export async function dispatch(tx = transaction) {
       return;
     const [j] = await rows(
       run,
-      `SELECT * FROM vm_jobs WHERE due<=now() AND EXISTS(SELECT FROM vm_targets WHERE job=id AND status='queued') ORDER BY due LIMIT 1`,
+      `SELECT * FROM vm_jobs WHERE due<=now() AND EXISTS(SELECT FROM vm_targets WHERE job=id AND status='queued' AND (lead IS NULL)=$1) ORDER BY due LIMIT 1`, [selfMode()],
     );
     if (!j) return;
     if (+j.price !== price()) {
@@ -449,7 +493,10 @@ export async function dispatch(tx = transaction) {
       [j.id],
     );
     const balance = await credits();
-    const targets = await audience(
+    const targets = selfMode()
+      ? (list.length === 1 && list[0].lead === null && await selfAllowed(run,j.actor,j.audio,j.id)
+          ? new Map([[selfNumber(),null]]) : new Map())
+      : await audience(
       run,
       list.map((t) => t.lead),
       j.audio,
@@ -459,7 +506,7 @@ export async function dispatch(tx = transaction) {
     for (const t of list) {
       if (
         Date.now() - new Date(j.due).getTime() > 3600000 ||
-        targets.get(t.phone) !== t.lead
+        !targets.has(t.phone) || targets.get(t.phone) !== t.lead
       )
         await finish(run, t, 'suppressed');
       else send.push(t);
@@ -528,6 +575,7 @@ export function startVoicemail() {
     lookup,
     rateConfigured: Number.isFinite(price()) && price() > 0,
     sendingEnabled: enabled(),
+    selfTestConfigured: selfMode(),
   }));
   if (!configured()) return report('missing credentials');
   lookupBalance().then(
