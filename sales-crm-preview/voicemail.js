@@ -34,7 +34,7 @@
 <label>DNC clearance reference and date<input data-id="screen"></label>
 <button class="btn secondary" data-id="clear">Attest to consent & clearance</button></div></details>
 <button class="btn secondary" data-id="verify">Check Twilio voice route</button>
-<details><summary>Recent campaigns</summary><div data-id="history"></div></details>`;
+<details><summary>Recent campaigns</summary><button class="btn secondary" data-id="refreshHistory">Refresh delivery status</button><div data-id="history"></div></details>`;
   document.body.append(dialog);
   const el = (id) => dialog.querySelector('[data-id="' + id + '"]');
   const status = (msg) => (dialog.querySelector('output').textContent = msg);
@@ -100,8 +100,12 @@
       ...d.recordings.map((a) => new Option(a.name, a.id)),
     );
     el('audio').value = selected || '';
+    renderHistory(d.history);
+    await listen();
+  }
+  function renderHistory(history) {
     el('history').replaceChildren(
-      ...d.history.map((h) => {
+      ...history.map((h) => {
         const item = document.createElement('article');
         item.textContent =
           new Date(h.due).toLocaleString() +
@@ -110,7 +114,14 @@
           ' · ' +
           h.total +
           ' ' +
-          h.status +
+          (h.detail || ({
+            queued: 'queued · awaiting submission',
+            sending: 'submitting · do not resend',
+            submitted: 'accepted · awaiting delivery report',
+            delivered: 'provider reported delivery',
+            unknown: 'submission unconfirmed · check Slybroadcast before retrying',
+            failed: 'delivery failed'
+          })[h.status] || h.status) +
           ' · ' +
           h.id.slice(0, 8);
         if (h.status === 'queued') {
@@ -132,8 +143,12 @@
         return item;
       }),
     );
-    await listen();
   }
+  action('refreshHistory', async () => {
+    const d = await post('library');
+    renderHistory(d.history);
+    status('Delivery status updated.');
+  });
   async function open(id) {
     lead = id;
     const matches = id ? [] : filtered();
@@ -224,7 +239,8 @@
     if (!confirm('Send “' + name + '” now to my own phone at ' + r.destination + '? I agree to receive this test voicemail.\n' +
       r.balance + ' available credits · Up to 1 credit ($' + r.price.toFixed(2) + '). No customer leads will be contacted.')) return;
     await post('self-send', {audio, confirmed:true, price:r.price, destination:r.destination});
-    status('Self-test queued. Check Recent campaigns for delivery and call back to verify routing.');
+    status('Self-test queued. Delivery is unconfirmed. Refresh the status below before trying again.');
+    el('history').closest('details').open = true;
     await refresh(audio);
   });
   action('review', async () => {
