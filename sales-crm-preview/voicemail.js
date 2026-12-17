@@ -27,8 +27,8 @@
 <output role="status"></output>
 <details data-id="permissions"><summary>Consent & opt-out</summary>
 <button class="btn secondary" data-id="block">Opt this number out</button>
-<div data-id="admin"><p>Only clear selected numbers after verifying signed consent naming HTFO and authorizing prerecorded marketing calls, and checking current federal, state and internal do-not-call lists.</p>
-<label>Signed consent evidence and date<input data-id="evidence"></label>
+<div data-id="admin"><p>Use existing signed call consent if it covers HTFO prerecorded marketing calls. Confirm it once for this selection after checking current federal, state and internal do-not-call lists. This review sends nothing.</p>
+<label>Existing authorization reference (optional)<input data-id="evidence"></label>
 <label>DNC clearance reference and date<input data-id="screen"></label>
 <button class="btn secondary" data-id="clear">Attest to consent & clearance</button></div></details>
 <button class="btn secondary" data-id="verify">Check Twilio voice route</button>
@@ -78,6 +78,7 @@
   }
   async function refresh(selected) {
     const d = await post('library');
+    dialog.dataset.mode = d.mode;
     el('info').textContent =
       ids.length +
       (lead ? ' selected' : selectedLeads.size ? ' checked within filters' : ' selected by filters') + ' · Caller ID ' +
@@ -180,11 +181,11 @@
       if (!lead && op === 'clear') {
         const evidence = el('evidence').value.trim();
         const screen = el('screen').value.trim();
-        if (!targets.length || evidence.length < 10 || screen.length < 10)
-          return status('Select leads and enter both dated references (10 or more characters each).');
+        if (!targets.length || screen.length < 10)
+          return status('Select leads and enter the dated DNC reference (10 or more characters).');
         if (!confirm('I verified signed consent for HTFO prerecorded marketing calls and current DNC clearance for all ' + targets.length + ' selected leads. Save review without sending?')) return;
         reset();
-        const result = await post('bulk-clearance', {targets, evidence, screen, attested:true});
+        const result = await post('bulk-clearance', {targets, evidence, screen, attested:true, existingAuthorization:!evidence});
         status(result.saved + ' reviews saved · ' + result.skipped + ' skipped (unchanged, unavailable or opted out). No messages sent.');
         el('permissions').open = false;
         return;
@@ -194,7 +195,7 @@
         !confirm(
           op === 'block'
             ? 'Block this phone number for voicemail?'
-            : 'Confirm consent and DNC evidence for this number?',
+            : 'I verified existing signed authorization for HTFO prerecorded marketing calls and current DNC clearance for this number. Save without sending?',
         )
       )
         return;
@@ -202,6 +203,8 @@
       await post('permission', {
         lead,
         block: op === 'block',
+        attested: op === 'clear',
+        existingAuthorization: !el('evidence').value.trim(),
         evidence: el('evidence').value,
         screen: el('screen').value,
       });
@@ -232,7 +235,9 @@
       (r.price ? '$' + (r.price * r.count).toFixed(2) : 'Rate unavailable');
     if (!r.ready)
       return status(
-        'Sending blocked. Check verification, audience and credits.',
+        dialog.dataset.mode === 'disabled'
+          ? 'Preview only. Sending is switched off for this CRM. Reviewing leads cannot turn it on.'
+          : 'Sending blocked. Check verification, audience and credits.',
       );
     quote = { ids, audio, due, id: crypto.randomUUID(), ...r };
     el('send').disabled = false;
