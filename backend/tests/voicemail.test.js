@@ -178,6 +178,16 @@ test('role checks, audio round-trip, number block, cancellation', async (t) => {
     evidence: 'signed document',
     screen: 'DNC evidence',
   };
+  const bulk = {...evidence, attested:true, targets:['a','b'].map(id=>({id,phone:'4125550111'}))};
+  const record = (body=bulk) => request('bulk-clearance',body,2);
+  assert.ok((await request('bulk-clearance',bulk)).error);
+  assert.ok((await record({...bulk,screen:''})).error);
+  assert.equal((await record({...bulk,targets:[{id:'a',phone:'4125550112'}]})).saved,0);
+  assert.deepEqual(await record(),{saved:2,skipped:0});
+  assert.equal((await record()).saved,0);
+  await query("INSERT INTO crm_sms_messages VALUES('inbound','+14125550111','STOP')");
+  assert.equal((await record({...bulk,screen:'New DNC report'})).saved,0);
+  await query("DELETE FROM crm_sms_messages");
   assert.ok((await request('permission', evidence)).error);
   assert.ok((await request('permission', evidence, 2)).ok);
   assert.ok((await request('permission', { ...evidence, lead: 'b' }, 2)).ok);
@@ -196,6 +206,7 @@ test('role checks, audio round-trip, number block, cancellation', async (t) => {
   );
   assert.equal((await request('cancel', { id })).cancelled, 1);
   assert.ok((await request('permission', { lead: 'b', block: true })).ok);
+  assert.equal((await record({...bulk,screen:'New DNC report'})).saved,0);
   assert.equal((await request('review', b)).count, 0);
   assert.ok((await request('permission', evidence, 2)).error);
 });

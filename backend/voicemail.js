@@ -281,6 +281,38 @@ export function router(guard, { query: q, tx: transaction } = storage) {
       )
     )[0];
   });
+  route('/bulk-clearance', (b, user, admin) => {
+    requireOk(admin, 'Owner or administrator required');
+    requireOk(Array.isArray(b.targets) && b.targets.length > 0 && b.targets.length <= 1500,
+      'Select between 1 and 1,500 leads');
+    const selected = new Map(b.targets.map(t => [t.id, phone(t.phone)]));
+    requireOk(b.attested === true && [b.evidence, b.screen].every(v =>
+      typeof v === 'string' && v.trim().length >= 10 && v.length <= 500),
+      'Confirm signed consent and enter both dated evidence references');
+    return transaction(async run => {
+      const leads = await rows(run, `SELECT submission_id, phone FROM crm_website_leads
+        WHERE submission_id=ANY($1::text[]) AND deleted_at IS NULL
+        ORDER BY submission_id FOR UPDATE`, [[...selected.keys()]]);
+      const targets = leads.map(l => ({lead:l.submission_id, number:phone(l.phone)}))
+        .filter(t => valid(t.number) && t.number !== caller() && t.number === selected.get(t.lead));
+      const result = await run(`WITH candidates AS (
+        SELECT lead, number AS phone FROM jsonb_to_recordset($1::jsonb) AS t(lead text,number text)
+      ), saved AS (
+        INSERT INTO vm_clearance(lead,phone,evidence,screen,checked,actor)
+        SELECT c.lead,c.phone,$2,$3,now(),$4 FROM candidates c
+        WHERE NOT EXISTS(SELECT FROM vm_block WHERE phone=c.phone)
+        AND NOT EXISTS(SELECT FROM crm_sms_messages WHERE lower(direction) LIKE 'inbound%'
+          AND right(regexp_replace(from_number,'[^0-9]','','g'),10)=c.phone
+          AND lower(trim(body)) ~ '^(stop|quit|end|cancel|unsubscribe|stopall|revoke|opt out)[.! ]*$')
+        ON CONFLICT(lead,phone) DO UPDATE SET evidence=$2,screen=$3,checked=now(),actor=$4
+        WHERE vm_clearance.evidence<>$2 OR vm_clearance.screen<>$3
+        RETURNING lead
+      ) INSERT INTO crm_lead_notes(submission_id,note_type,body,created_by)
+        SELECT lead,'Ringless Voicemail','Bulk review of signed prerecorded marketing consent and DNC clearance',$4
+        FROM saved RETURNING submission_id`, [JSON.stringify(targets), b.evidence.trim(), b.screen.trim(), user]);
+      return {saved: result.rows.length, skipped: selected.size - result.rows.length};
+    });
+  });
   route('/permission', (b, user, admin) =>
     transaction(async (run) => {
       const [l] = await rows(
