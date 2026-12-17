@@ -194,6 +194,12 @@ async function reviewerId(run) {
     AND role IN ('sales','manager','service_manager')`);
   return matches.length === 1 ? matches[0].id : null;
 }
+// A reviewer can confirm an existing authorization during DNC review.
+const existingConsent = 'Reviewer confirmed existing signed HTFO prerecorded marketing call authorization';
+function consentReference(b) {
+  return b.existingAuthorization === true && b.attested === true
+    ? existingConsent : b.evidence;
+}
 const storage = { query: q, tx: transaction };
 export function router(guard, { query: q, tx: transaction } = storage) {
   const r = express.Router();
@@ -295,9 +301,9 @@ export function router(guard, { query: q, tx: transaction } = storage) {
     requireOk(Array.isArray(b.targets) && b.targets.length > 0 && b.targets.length <= 1500,
       'Select between 1 and 1,500 leads');
     const selected = new Map(b.targets.map(t => [t.id, phone(t.phone)]));
-    requireOk(b.attested === true && [b.evidence, b.screen].every(v =>
+    requireOk(b.attested === true && [consentReference(b), b.screen].every(v =>
       typeof v === 'string' && v.trim().length >= 10 && v.length <= 500),
-      'Confirm signed consent and enter both dated evidence references');
+      'Confirm qualifying call authorization and enter the dated DNC reference');
     return transaction(async run => {
       const leads = await rows(run, `SELECT submission_id, phone FROM crm_website_leads
         WHERE submission_id=ANY($1::text[]) AND deleted_at IS NULL
@@ -313,12 +319,12 @@ export function router(guard, { query: q, tx: transaction } = storage) {
         AND NOT EXISTS(SELECT FROM crm_sms_messages WHERE lower(direction) LIKE 'inbound%'
           AND right(regexp_replace(from_number,'[^0-9]','','g'),10)=c.phone
           AND lower(trim(body)) ~ '^(stop|quit|end|cancel|unsubscribe|stopall|revoke|opt out)[.! ]*$')
-        ON CONFLICT(lead,phone) DO UPDATE SET evidence=$2,screen=$3,checked=now(),actor=$4
-        WHERE vm_clearance.evidence<>$2 OR vm_clearance.screen<>$3
+        ON CONFLICT(lead,phone) DO UPDATE SET evidence=CASE WHEN $2=$5 THEN vm_clearance.evidence ELSE $2 END,screen=$3,checked=now(),actor=$4
+        WHERE ($2<>$5 AND vm_clearance.evidence<>$2) OR vm_clearance.screen<>$3
         RETURNING lead
       ) INSERT INTO crm_lead_notes(submission_id,note_type,body,created_by)
         SELECT lead,'Ringless Voicemail','Bulk review of signed prerecorded marketing consent and DNC clearance',$4
-        FROM saved RETURNING submission_id`, [JSON.stringify(targets), b.evidence.trim(), b.screen.trim(), user]);
+        FROM saved RETURNING submission_id`, [JSON.stringify(targets), consentReference(b).trim(), b.screen.trim(), user, existingConsent]);
       return {saved: result.rows.length, skipped: selected.size - result.rows.length};
     });
   });
@@ -339,7 +345,7 @@ export function router(guard, { query: q, tx: transaction } = storage) {
       else {
         requireOk(
           canReview &&
-            b.evidence?.trim().length >= 10 &&
+            consentReference(b)?.trim().length >= 10 &&
             b.screen?.trim().length >= 10,
           'Authorized reviewer, signed consent and DNC evidence required',
         );
@@ -348,8 +354,8 @@ export function router(guard, { query: q, tx: transaction } = storage) {
           'Number opted out',
         );
         await run(
-          'INSERT INTO vm_clearance VALUES($1,$2,$3,$4,now(),$5) ON CONFLICT(lead,phone) DO UPDATE SET evidence=$3,screen=$4,checked=now(),actor=$5',
-          [b.lead, n, b.evidence, b.screen, user],
+          'INSERT INTO vm_clearance VALUES($1,$2,$3,$4,now(),$5) ON CONFLICT(lead,phone) DO UPDATE SET evidence=CASE WHEN $3=$6 THEN vm_clearance.evidence ELSE $3 END,screen=$4,checked=now(),actor=$5',
+          [b.lead, n, consentReference(b), b.screen, user, existingConsent],
         );
       }
       await note(

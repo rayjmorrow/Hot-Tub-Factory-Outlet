@@ -179,6 +179,11 @@ test('role checks, audio round-trip, number block, cancellation', async (t) => {
     screen: 'DNC evidence',
   };
   const bulk = {...evidence, attested:true, targets:['a','b'].map(id=>({id,phone:'4125550111'}))};
+  const existing = {...bulk,existingAuthorization:true,evidence:undefined};
+  assert.ok((await request('bulk-clearance',{...existing,attested:false},3)).error);
+  assert.ok((await request('bulk-clearance',{...existing,screen:''},3)).error);
+  assert.equal((await request('bulk-clearance',existing,3)).saved,2);
+  assert.ok((await request('permission',existing,3)).ok);
   const steve = await request('library', {}, 3);
   assert.equal(steve.canReview, true);
   assert.equal(steve.admin, false);
@@ -200,6 +205,8 @@ test('role checks, audio round-trip, number block, cancellation', async (t) => {
   assert.ok((await request('permission', evidence)).error);
   assert.ok((await request('permission', evidence, 2)).ok);
   assert.ok((await request('permission', { ...evidence, lead: 'b' }, 2)).ok);
+  await record({...existing,screen:'New clearance review'});
+  assert.equal((await query("SELECT evidence FROM vm_clearance WHERE lead='a'")).rows[0].evidence, evidence.evidence);
   const b = { ids: ['a', 'b'], audio };
   const review = await request('review', b);
   assert.equal(review.count, 1);
