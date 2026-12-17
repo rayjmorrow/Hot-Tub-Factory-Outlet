@@ -21,9 +21,11 @@
 <label>Recording name<input maxlength="80" data-id="name" placeholder="Showroom follow-up"></label>
 <button class="btn primary" data-id="save">Save recording</button></details>
 <label>Saved recording<select data-id="audio"></select></label><audio data-id="player" controls></audio>
-<label>Send time · local time, leave blank for immediate delivery<input type="datetime-local" data-id="due"></label>
+<div data-id="selfBox" hidden><p>Steve’s phone only. No selected leads will be contacted. Immediate delivery only.</p>
+<button class="btn primary" data-id="self">Review self-test</button></div>
+<div data-id="campaignBox"><label>Send time · local time, leave blank for immediate delivery<input type="datetime-local" data-id="due"></label>
 <button class="btn secondary" data-id="review">Review recipients & cost</button>
-<p data-id="quote"></p><button class="btn primary" data-id="send" disabled>Confirm campaign</button>
+<p data-id="quote"></p><button class="btn primary" data-id="send" disabled>Confirm campaign</button></div>
 <output role="status"></output>
 <details data-id="permissions"><summary>Consent & opt-out</summary>
 <button class="btn secondary" data-id="block">Opt this number out</button>
@@ -79,6 +81,8 @@
   async function refresh(selected) {
     const d = await post('library');
     dialog.dataset.mode = d.mode;
+    el('selfBox').hidden = !d.selfTest;
+    el('campaignBox').hidden = Boolean(d.selfTest);
     el('info').textContent =
       ids.length +
       (lead ? ' selected' : selectedLeads.size ? ' checked within filters' : ' selected by filters') + ' · Caller ID ' +
@@ -90,6 +94,7 @@
     el('verify').hidden = !d.admin;
     el('permissions').hidden = !lead && (!canReview || !ids.length);
     if (!ids.length) el('info').textContent = 'No matching leads. Close this window and check your filters or selected rows. You can still save recordings.';
+    if (d.selfTest) el('info').textContent = 'Self-test only · Caller ID ' + d.caller + ' · Customer campaigns off';
     el('audio').replaceChildren(
       new Option('Choose a recording', ''),
       ...d.recordings.map((a) => new Option(a.name, a.id)),
@@ -210,6 +215,18 @@
       });
       status(op === 'block' ? 'Number opted out.' : 'Review recorded.');
     });
+  action('self', async () => {
+    const audio = el('audio').value;
+    if (!audio) return status('Choose your saved recording first.');
+    const name = el('audio').selectedOptions[0].textContent;
+    const r = await post('self-review', {audio});
+    if (!dialog.open || audio !== el('audio').value) return;
+    if (!confirm('Send “' + name + '” now to my own phone at ' + r.destination + '? I agree to receive this test voicemail.\n' +
+      r.balance + ' available credits · Up to 1 credit ($' + r.price.toFixed(2) + '). No customer leads will be contacted.')) return;
+    await post('self-send', {audio, confirmed:true, price:r.price, destination:r.destination});
+    status('Self-test queued. Check Recent campaigns for delivery and call back to verify routing.');
+    await refresh(audio);
+  });
   action('review', async () => {
     reset();
     const v = version,
