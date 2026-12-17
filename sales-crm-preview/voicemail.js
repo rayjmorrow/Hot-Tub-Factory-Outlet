@@ -80,12 +80,13 @@
     const d = await post('library');
     el('info').textContent =
       ids.length +
-      ' selected · Caller ID ' +
+      (lead ? ' selected' : selectedLeads.size ? ' checked within filters' : ' selected by filters') + ' · Caller ID ' +
       (d.caller || 'unavailable') +
       ' · Sending ' +
       d.mode;
     el('admin').hidden = el('verify').hidden = !d.admin;
-    el('permissions').hidden = !lead && !d.admin;
+    el('permissions').hidden = !lead && (!d.admin || !ids.length);
+    if (!ids.length) el('info').textContent = 'No matching leads. Close this window and check your filters or selected rows. You can still save recordings.';
     el('audio').replaceChildren(
       new Option('Choose a recording', ''),
       ...d.recordings.map((a) => new Option(a.name, a.id)),
@@ -127,7 +128,11 @@
   }
   async function open(id) {
     lead = id;
-    targets = id ? [] : filtered().map(l => ({id:l.submission_id, phone:l.phone}));
+    const matches = id ? [] : filtered();
+    targets = matches.filter(l => !selectedLeads.size || selectedLeads.has(String(l.submission_id)))
+      .map(l => ({id:l.submission_id, phone:l.phone}));
+    el('review').disabled = !id && !targets.length;
+    el('permissions').open = false;
     ids = id ? [id] : targets.map(t => t.id);
     el('block').hidden = !id;
     el('permissions').querySelector('summary').textContent = id ? 'Consent & opt-out' : 'Bulk consent & DNC review';
@@ -149,7 +154,10 @@
     }
   }
   document.getElementById('vmSingle').onclick = () => open(current);
-  document.getElementById('vmBulk').onclick = () => open(null);
+  document.getElementById('vmBulk').onclick = (event) => {
+    if (event.currentTarget.dataset.retry) return load();
+    return open(null);
+  };
   el('close').onclick = () => dialog.close();
   dialog.onclose = () => {
     reset();
