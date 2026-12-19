@@ -18,7 +18,7 @@ mock.module('./crm-gmail-contract-send.js',{namedExports:{sendCrmEmailWithGmail:
 }}});
 const {runBubblesNurture,enrollBubblesLead,ensureBubblesSchema}=await import('./crm-bubbles-nurture.js');
 const schema=`
-CREATE TABLE crm_website_leads(submission_id TEXT PRIMARY KEY,first_name TEXT,last_name TEXT,email TEXT,phone TEXT,tags JSONB,pipeline_stage TEXT DEFAULT 'New Lead',lifecycle_stage TEXT DEFAULT 'Prospect',deleted_at TIMESTAMPTZ,received_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE crm_website_leads(submission_id TEXT PRIMARY KEY,first_name TEXT,last_name TEXT,email TEXT,phone TEXT,source TEXT DEFAULT 'Hot Tub',tags JSONB,pipeline_stage TEXT DEFAULT 'New Lead',lifecycle_stage TEXT DEFAULT 'Prospect',deleted_at TIMESTAMPTZ,received_at TIMESTAMPTZ DEFAULT NOW());
 CREATE TABLE crm_email_messages(id BIGSERIAL PRIMARY KEY,submission_id TEXT,to_email TEXT,subject TEXT,body TEXT,created_by TEXT,direction TEXT,from_email TEXT,status TEXT,provider_id TEXT,gmail_thread_id TEXT,gmail_message_id_header TEXT,accepted_at TIMESTAMPTZ,last_event_at TIMESTAMPTZ,received_at TIMESTAMPTZ,unsubscribed_at TIMESTAMPTZ,complained_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW());
 CREATE TABLE crm_email_events(email TEXT,event_type TEXT);
 CREATE TABLE crm_sms_messages(from_number TEXT,direction TEXT,body TEXT,created_at TIMESTAMPTZ DEFAULT NOW());
@@ -26,9 +26,9 @@ CREATE TABLE crm_sms_messages(from_number TEXT,direction TEXT,body TEXT,created_
 test('database scheduler deduplication, delivery logging, suppressions, and uncertain send hold',async()=>{
  Object.assign(process.env,{CRM_BUBBLES_MODE:'test',CRM_BUBBLES_TEST_EMAILS:'one@example.com,two@example.com,three@example.com,four@example.com',CRM_BUBBLES_FROM_EMAIL:'steve@example.com',CRM_BUBBLES_POSTAL_ADDRESS:'Test postal address'});
  await db.exec(schema);await ensureBubblesSchema();
- const newLead=async(id,email)=>{
+ const newLead=async(id,email,voucher=false)=>{
   await q("INSERT INTO crm_website_leads(submission_id,first_name,email,tags) VALUES($1,'Test',$2,'[\"website-lead\",\"duck-bucks-lead\"]')",[id,email]);
-  return {submission_id:id,email,tags:['website-lead','duck-bucks-lead'],received_at:new Date()};
+  return {submission_id:id,email,tags:voucher?['website-lead','duck-bucks-lead']:['website-lead'],received_at:new Date()};
  };
  const lead=await newLead('l1','one@example.com');
  assert.equal(await enrollBubblesLead(lead),true);
@@ -53,16 +53,20 @@ test('database scheduler deduplication, delivery logging, suppressions, and unce
  await runBubblesNurture();assert.equal(sends.length,2);
  assert.equal((await q("SELECT status FROM crm_bubbles_enrollments WHERE submission_id='l3'")).rows[0].status,'review');
  await runBubblesNurture();assert.equal(sends.length,2);
- const lead4=await newLead('l4','four@example.com');await enrollBubblesLead(lead4);
+ const lead4=await newLead('l4','four@example.com',true);await enrollBubblesLead(lead4);
  for(let step=1;step<=10;step++){
   // Accelerate the test clock by making just the current step due.
   await q("UPDATE crm_bubbles_enrollments SET next_due=NOW() WHERE submission_id='l4'");
   await runBubblesNurture();
-  assert.equal(sends.length,2+step);
-  assert.equal((await q("SELECT count(*)::int n FROM crm_bubbles_deliveries WHERE submission_id='l4' AND status='sent'")).rows[0].n,step);
+  assert.equal(sends.length,3+step);
+  assert.equal((await q("SELECT count(*)::int n FROM crm_bubbles_deliveries WHERE submission_id='l4' AND status='sent' AND step>0")).rows[0].n,step);
  }
  assert.equal((await q("SELECT status FROM crm_bubbles_enrollments WHERE submission_id='l4'")).rows[0].status,'completed');
- await runBubblesNurture();assert.equal(sends.length,12);
- process.env.CRM_BUBBLES_MODE='paused';await runBubblesNurture();assert.equal(sends.length,12);
+ assert.equal(sends[2].subject,'Your personalized Duck Bucks voucher, Test');
+ assert.ok(sends[2].html.includes('vouchers/duck-bucks.png'));
+ assert.equal(sends[2].senderName,'Hot Tub Factory Outlet');
+ assert.equal((await q("SELECT count(*)::int n FROM crm_bubbles_deliveries WHERE submission_id='l4' AND step=0 AND status='sent'")).rows[0].n,1);
+ await runBubblesNurture();assert.equal(sends.length,13);
+ process.env.CRM_BUBBLES_MODE='paused';await runBubblesNurture();assert.equal(sends.length,13);
  await db.close();
 });
