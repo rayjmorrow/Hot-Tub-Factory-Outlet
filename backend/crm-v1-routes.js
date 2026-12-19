@@ -674,24 +674,8 @@ router.post('/crm/v1/sales-drafts/:id/execute',...guard,salesIdentity,async(req,
   if(d.spa.inventory_mode==='in_stock'){
    const spa=d.spa;
    if(!spa.serial)throw Error('Enter the exact serial number of the in-stock spa.');
-   let matches=(await run("SELECT id,serial,brand,model,shell,cabinet,options,status,reserved_draft_id FROM htfo_inventory_spa WHERE lower(trim(serial))=lower(trim($1)) FOR UPDATE",[spa.serial])).rows;
-   if(matches.length>1)throw Error('Multiple inventory units have this serial. Contact management.');
-   let unit=matches[0];
-   if(!unit){
-    if(spa.inventory_unit_id)throw Error('The selected physical spa no longer matches this serial.');
-    if(process.env.HTFO_INVENTORY_LIVE_RESERVATIONS!=='true')throw Error('Inventory reservations are not enabled. Contact management.');
-    const location=d.sales_department==='wexford_sales'?'Wexford':d.sales_department==='monroeville_sales'?'Monroeville':'Warehouse';
-    // A signed in-stock sale can register its actual serial directly. Cost is unknown
-    // until management enters it; do not create any separate sale or payment.
-    unit=(await run(`INSERT INTO htfo_inventory_spa(serial,brand,model,shell,cabinet,options,location)
-     VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(serial) DO NOTHING
-     RETURNING id,serial,brand,model,shell,cabinet,options,status,reserved_draft_id`,
-     [spa.serial,spa.brand,spa.model,spa.shell||'',spa.cabinet||'',spa.manufacturer_add_ons||'',location])).rows[0];
-    if(!unit)throw Error('This stock serial was just registered by another sale. Recheck the agreement.');
-    await run('INSERT INTO htfo_inventory_movements(spa_id,location,reason,actor_id) VALUES($1,$2,$3,$4)',[unit.id,location,'Registered actual serial during agreement '+draft.id+' finalization; wholesale cost not yet recorded',req.user.sub]);
-   }
-   if((spa.inventory_unit_id&&Number(unit.id)!==Number(spa.inventory_unit_id))||unit.brand!==spa.brand||unit.model!==spa.model||(unit.shell||'')!==(spa.shell||'')||(unit.cabinet||'')!==(spa.cabinet||'')||(unit.options||'')!==(spa.manufacturer_add_ons||''))throw Error('Stock serial and configuration must match inventory. Verify the spa or choose the listed physical unit.');
-   spa.serial=unit.serial;
+   const unit=(await run(`SELECT id,status,reserved_draft_id FROM htfo_inventory_spa WHERE serial=$1 AND ($2::bigint=0 OR id=$2) AND brand=$3 AND model=$4 AND coalesce(shell,'')=$5 AND coalesce(cabinet,'')=$6 AND coalesce(options,'')=$7 FOR UPDATE`,[spa.serial,spa.inventory_unit_id||0,spa.brand,spa.model,spa.shell||'',spa.cabinet||'',spa.manufacturer_add_ons||''])).rows[0];
+   if(!unit)throw Error('Stock serial and configuration must match inventory. Verify the spa or choose the listed physical unit.');
    if(unit.status==='available'&&!unit.reserved_draft_id){
     if(process.env.HTFO_INVENTORY_LIVE_RESERVATIONS!=='true')throw Error('Inventory reservations are not enabled. Contact management.');
     if((await run("SELECT id FROM htfo_inventory_spa WHERE reserved_draft_id=$1 AND id<>$2 FOR UPDATE",[draft.id,unit.id])).rowCount)throw Error('Another spa is already reserved to this agreement. Contact management before changing units.');
@@ -700,7 +684,7 @@ router.post('/crm/v1/sales-drafts/:id/execute',...guard,salesIdentity,async(req,
    }else if(unit.status!=='reserved'||String(unit.reserved_draft_id)!==String(draft.id))throw Error('This spa is already reserved or sold to another agreement.');
    spa.inventory_unit_id=Number(unit.id);
    await requireAgreementReservation(run,draft.id,spa,true);
-   if(Number(draft.document.spa.inventory_unit_id)!==Number(unit.id)||draft.document.spa.serial!==spa.serial)await run('UPDATE crm_sales_drafts SET document=$2::jsonb WHERE id=$1',[draft.id,JSON.stringify(d)]);
+   if(Number(draft.document.spa.inventory_unit_id)!==Number(unit.id))await run('UPDATE crm_sales_drafts SET document=$2::jsonb WHERE id=$1',[draft.id,JSON.stringify(d)]);
   }
   // Customer profile association: retain the CRM lead ID if known, otherwise resolve unambiguously by email.
   let submissionId=d.submission_id||null;
