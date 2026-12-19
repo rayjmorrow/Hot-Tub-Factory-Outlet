@@ -72,11 +72,11 @@ router.post('/parts/:id/transfer',permit(manager),wrap(async(req,res)=>{
 router.post('/spas/import',permit(manager),wrap(async(req,res)=>{
  await ensure();const batch=txt(req.body?.batch_key,100),units=req.body?.units;
  if(!batch||!Array.isArray(units)||!units.length||units.length>100)fail('Batch key and 1–100 spa records required');
- const records=units.map((u,i)=>{const serial=txt(u.serial),brand=txt(u.brand),model=txt(u.model);if(!serial||!brand||!model)fail('Row '+(i+1)+' needs serial, brand and model');return {serial,brand,model,shell:txt(u.shell),cabinet:txt(u.cabinet),options:txt(u.options,600),location:txt(u.location)||'Warehouse',cost:whole(u.wholesale_cents??0,'cost')}});
+ const records=units.map((u,i)=>{const serial=txt(u.serial),brand=txt(u.brand),model=txt(u.model),status=txt(u.status||'available').toLowerCase(),reason=txt(u.status_reason,400);if(!serial||!brand||!model)fail('Row '+(i+1)+' needs serial, brand and model');if(!['available','hold','in_transit'].includes(status))fail('Row '+(i+1)+' has invalid intake status');if(status!=='available'&&reason.length<8)fail('Row '+(i+1)+' needs a status reason (8+ characters)');return {serial,brand,model,shell:txt(u.shell),cabinet:txt(u.cabinet),options:txt(u.options,600),location:txt(u.location)||'Warehouse',cost:whole(u.wholesale_cents??0,'cost'),status,reason}});
  if(new Set(records.map(r=>r.serial.toLowerCase())).size!==records.length)fail('Duplicate serial in import');
  res.status(201).json(await transaction(async run=>{
   const found=(await run('SELECT 1 FROM htfo_import_batches WHERE batch_key=$1',[batch])).rowCount;if(found)fail('Batch already processed');
-  for(const item of records)await run('INSERT INTO htfo_inventory_spa(serial,brand,model,shell,cabinet,options,location,wholesale_cents) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',Object.values(item));
+  for(const item of records){const {serial,brand,model,shell,cabinet,options,location,cost,status,reason}=item;const row=(await run('INSERT INTO htfo_inventory_spa(serial,brand,model,shell,cabinet,options,location,wholesale_cents,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id',[serial,brand,model,shell,cabinet,options,location,cost,status])).rows[0];if(status!=='available')await run('INSERT INTO htfo_spa_events(spa_id,before_status,after_status,reason,actor_id) VALUES($1,$2,$3,$4,$5)',[row.id,null,status,reason,req.operator.id]);}
   await run('INSERT INTO htfo_import_batches(batch_key,created_by,unit_count) VALUES($1,$2,$3)',[batch,req.operator.id,records.length]);
   return {batch_key:batch,created:records.length}
  }))

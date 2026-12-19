@@ -61,11 +61,11 @@
    const header=rows.shift().map(x=>x.trim().toLowerCase().replace(/^\ufeff/,''));
    for(const key of ['serial','brand','model'])if(!header.includes(key))throw Error('Missing column: '+key);
    const units=rows.map((r,i)=>{const unit={};header.forEach((h,index)=>unit[h]=(r[index]||'').trim());unit.wholesale_cents=unit.wholesale_cents?Number(unit.wholesale_cents):0;
-    if(!unit.serial||!unit.brand||!unit.model)throw Error('Row '+(i+2)+' missing serial, brand or model');return unit});
+    if(!unit.serial||!unit.brand||!unit.model)throw Error('Row '+(i+2)+' missing serial, brand or model');unit.status=(unit.status||'available').toLowerCase();if(!['available','hold','in_transit'].includes(unit.status))throw Error('Row '+(i+2)+' has invalid intake status');if(unit.status!=='available'&&String(unit.status_reason||'').length<8)throw Error('Row '+(i+2)+' needs a status reason');if(!Number.isSafeInteger(unit.wholesale_cents)||unit.wholesale_cents<0)throw Error('Row '+(i+2)+' has invalid cost');return unit});
    if(units.length>100)throw Error('Import up to 100 units at once');
    if(new Set(units.map(x=>x.serial.toLowerCase())).size!==units.length)throw Error('Duplicate serial number within file');
    reviewed=units;
-   $('#spaImportPreview').textContent=units.map(x=>x.serial+' · '+x.brand+' · '+x.model+' · '+(x.shell||'')+' / '+(x.cabinet||'')).join('\n');
+   $('#spaImportPreview').textContent=units.map(x=>x.serial+' · '+x.brand+' · '+x.model+' · '+(x.shell||'')+' / '+(x.cabinet||'')+' · '+x.location+' · '+x.status+' · $'+(x.wholesale_cents/100).toFixed(2)+(x.status_reason?' · '+x.status_reason:'')).join('\n');
    $('#commitSpaImport').disabled=false;status('Previewed '+units.length+' units. No inventory changed yet.')
   }catch(e){status(e.message)}
  };
