@@ -508,25 +508,35 @@ Q('#saExecute').onclick=async()=>{
  if(busy)return;
  if(signingChannel()!=='inperson'){status.textContent='Use Send for email or text signing.';return;}
  if(!signedTermsVersion){status.textContent='Approved sales terms must load before collecting final signatures.';return;}
- if(!record?.id){status.textContent='Save the draft first before collecting final signatures.';return;}
- if(dirty){status.textContent='Unsaved changes. Save the latest agreement details before signing.';return;}
- if(!Q('#saForm').reportValidity())return;
+ if(record?.executed){status.textContent='This agreement is already finalized.';return;}
+ if(!Q('#saForm').reportValidity()){status.textContent='Complete the highlighted field before finalizing.';return;}
+ if(!checkPaymentPhotosRequired()){status.textContent=Q('#saMessage').textContent;return;}
  if(!Q('#saTermsAck').checked||!signaturePads.saCustomerPad.hasInk()||!signaturePads.saStaffPad.hasInk()){
   status.textContent='Both signatures (drawn or adopted) and the acknowledgment are required.';return;
  }
  const customer_name=Q('#saCustomerSigner').value.trim(),salesperson_name=Q('#saStaffSigner').value.trim();
  if(!customer_name||!salesperson_name){status.textContent='Enter both printed signer names.';return;}
- if(!confirm('Finalize this exact agreement, permanently lock the signed copy and email the customer, salesperson and owner?'))return;
- busy=true;Q('#saExecute').disabled=true;status.textContent='Saving immutable signed copy…';
+ const signatures={customer_name,salesperson_name,customer_signature:signaturePads.saCustomerPad.image(),salesperson_signature:signaturePads.saStaffPad.image(),terms_version:signedTermsVersion,consent:true};
+ busy=true;Q('#saExecute').disabled=true;Q('#saForm').inert=true;status.textContent='Finalizing and linking Operations customer…';
  try{
-  const signed=await api('/crm/v1/sales-drafts/'+record.id+'/execute',{method:'POST',body:JSON.stringify({customer_name,salesperson_name,customer_signature:signaturePads.saCustomerPad.image(),salesperson_signature:signaturePads.saStaffPad.image(),terms_version:signedTermsVersion,consent:true})});
-  record.executed=true;agreementEditingMode();status.textContent='Signed PDF stored (#'+signed.draft_id+'). Sending copies…';
+  if(!record?.id||dirty){
+   const d=data(),previous=record;
+   record=await api(previous?.id?'/crm/v1/sales-drafts/'+previous.id:'/crm/v1/sales-drafts',{method:previous?.id?'PUT':'POST',body:JSON.stringify(previous?.id?{...d,version:previous.version}:d)});
+   dirty=false;Q('#saNumber').textContent='DRAFT-'+String(record.id).padStart(5,'0');Q('#saSaved').textContent='Saved';
+  }
+  await uploadCheckPhotos(record);
+  const signed=await api('/crm/v1/sales-drafts/'+record.id+'/execute',{method:'POST',body:JSON.stringify({...signatures,version:record.version})});
+  record.executed=true;record.invoice_number=signed.invoice_number;record.document=signed.document||record.document;dirty=false;Q('#saNumber').textContent='Invoice '+signed.invoice_number;agreementEditingMode();status.textContent='Finalized. Operations customer linked. Sending signed copies…';
   try{
    const deliveries=await api('/crm/v1/sales-drafts/'+record.id+'/send-executed',{method:'POST',body:'{}'});
-   status.textContent='Signed contract stored and emails sent: '+deliveries.deliveries.join(', ');
-  }catch(deliveryError){status.textContent='Signed PDF safely stored, but email delivery was incomplete: '+deliveryError.message+'. Contact management to retry without duplicating completed emails.'}
- }catch(e){status.textContent='Not finalized: '+e.message;Q('#saExecute').disabled=false}
- finally{busy=false}
+   status.textContent='Finalized · Invoice '+signed.invoice_number+' · Operations customer linked. '+deliveries.deliveries.join(', ');
+  }catch(deliveryError){status.textContent='Finalized · Operations customer linked. Email delivery incomplete: '+deliveryError.message+'. Check signing and email status to retry missing emails.'}
+ }catch(e){
+  let confirmed=false;
+  if(record?.id){try{const latest=await api('/crm/v1/sales-drafts/'+record.id+'/execution-status');if(latest.executed){confirmed=true;record.executed=true;dirty=false;agreementEditingMode();status.textContent='Agreement finalized. Check signing and email status for delivery details.'}}catch{}}
+  if(!confirmed){status.textContent='Not finalized: '+e.message+' Your signatures are retained on this screen.';Q('#saExecute').disabled=false}
+ }
+ finally{busy=false;Q('#saForm').inert=false}
 };
 Q('#saNew').onclick=()=>{if(!busy&&discard())fill(null)};Q('#saClose').onclick=()=>{if(!busy&&discard()){fill(record);dialog.close()}};dialog.addEventListener('cancel',e=>{if(busy||!discard())e.preventDefault();else fill(record)});
 function removeFactoryOptionLinesForNewSpa(){
@@ -545,7 +555,7 @@ async function refreshStock(){
   const prior=Number(select.value||select.dataset.savedId)||0;
   select.innerHTML='<option value="">Choose available physical unit</option>'+availableSpas.filter(x=>x.status==='available'||x.id===prior).map(x=>'<option value="'+Number(x.id)+'">'+html(x.brand+' '+x.model+' · '+x.shell+' / '+x.cabinet+' · Serial '+x.serial+' · '+x.location+' · '+x.status)+'</option>').join('');
   select.value=prior?String(prior):'';
-  result.textContent='Choose an available unit. An inventory selection is not a reservation until the database confirms it.';
+  result.textContent='Choose an available physical spa or enter its exact serial number. Finalize reserves the unit automatically.';
  }catch(e){result.textContent='Inventory lookup failed: '+e.message}
 }
 Q('#saInventoryMode').onchange=()=>{
@@ -563,7 +573,7 @@ Q('#saStockSelect').onchange=()=>{
  populateConfiguration({shell:unit.shell,cabinet:unit.cabinet,manufacturer_add_ons:unit.options});
  Q('#saSerial').value=unit.serial;Q('#saStockSelect').dataset.savedId=String(unit.id);
  applyModelPrice();changed();
- Q('#saStockStatus').textContent='Selected serial '+unit.serial+'. Save agreement and reserve; unit is NOT yet committed.';
+ Q('#saStockStatus').textContent='Selected serial '+unit.serial+'. Finalize reserves this unit automatically.';
 };
 Q('#saReserveStock').onclick=async()=>{
  if(!record?.id||dirty)return Q('#saStockStatus').textContent='Save this draft with the selected unit before reservation.';
