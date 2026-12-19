@@ -13,7 +13,7 @@
       <label>Serial number (optional)<input name="serial_number"></label>
       <label>Original contract total (including tax) $<input name="total_amount" type="number" min="0" max="10000000" step="0.01" required></label>
       <label>Included sales tax $<input name="tax_amount" type="number" min="0" step="0.01" value="0" required></label>
-      <label>Previously paid (reference only) $<input name="previously_paid" type="number" min="0" step="0.01" value="0" required></label>
+      <label>Previously paid (confirmed; no new charge) $<input name="previously_paid" type="number" min="0" step="0.01" value="0" required></label>
       <label>Location of original signed contract<input name="signed_document_location" placeholder="File cabinet / original PDF filename" required></label>
     </div>
     <label>Delivery notes / items sold<textarea name="delivery_notes" placeholder="Delivery access, actual included accessories, instructions. Nothing will be automatically added."></textarea></label>
