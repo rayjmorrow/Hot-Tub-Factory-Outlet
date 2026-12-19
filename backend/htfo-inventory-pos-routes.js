@@ -235,12 +235,27 @@ router.get('/spas',permit(SALES),handle(async(req,res)=>{
  FROM htfo_inventory_spa ORDER BY brand,model,serial LIMIT 500`)).rows;
  res.json(list);
 }));
+// Confidential factory price lookup is management-only, never returned from the sales catalog.
+async function spaWholesaleCost(brand,model){
+ const matches=(await q('SELECT wholesale_cents FROM crm_sales_pricebook WHERE lower(trim(brand))=lower($1) AND lower(trim(model))=lower($2) LIMIT 2',[code(brand),code(model)])).rows;
+ if(matches.length!==1)return null;
+ const cost=Number(matches[0].wholesale_cents);
+ return Number.isSafeInteger(cost)&&cost>0?cost:null;
+}
+router.get('/spas/wholesale-cost',permit(MANAGEMENT),handle(async(req,res)=>{
+ const brand=code(req.query.brand),model=code(req.query.model);
+ if(!brand||!model)return res.status(400).json({error:'Choose brand and factory model'});
+ const cost=await spaWholesaleCost(brand,model);
+ res.set('Cache-Control','no-store').json({found:cost!==null,wholesale_cents:cost});
+}));
 router.post('/spas',permit(MANAGEMENT),handle(async(req,res)=>{
  await ensureInventory();const b=req.body||{};
  if(!code(b.serial)||!code(b.brand)||!code(b.model))throw Error('Serial, brand and model required');
+ const cost=b.wholesale_cents===undefined||b.wholesale_cents===null||b.wholesale_cents===0?await spaWholesaleCost(b.brand,b.model):integer(b.wholesale_cents,'wholesale cost');
+ if(cost===null)throw Error('No exact factory wholesale price found. Enter the verified actual cost.');
  const r=await q(`INSERT INTO htfo_inventory_spa(serial,brand,model,shell,cabinet,options,location,wholesale_cents)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,serial,brand,model,shell,cabinet,options,location,status`,
- [code(b.serial),code(b.brand),code(b.model),code(b.shell),code(b.cabinet),code(b.options),code(b.location)||'Warehouse',integer(b.wholesale_cents??0,'wholesale cost')]);
+ [code(b.serial),code(b.brand),code(b.model),code(b.shell),code(b.cabinet),code(b.options),code(b.location)||'Warehouse',integer(cost,'wholesale cost')]);
  res.status(201).json(r.rows[0]);
 }));
 router.post('/spas/:id/reserve',permit(SALES),handle(async(req,res)=>{

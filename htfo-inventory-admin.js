@@ -135,6 +135,23 @@
    spaColors();renderSpaOptions();
  });
  function actualSpaModel(){return spaModel.value==='__custom'?$('#singleSpaManualModel').value.trim():spaModel.value}
+ let costRevision=0;
+ async function refreshSpaWholesale(){
+   const revision=++costRevision,brand=spaBrand.value,model=actualSpaModel(),field=$('#singleSpaWholesale');
+   field.value='';field.placeholder='Select model';
+   if(!brand||!model)return;
+   field.placeholder='Loading factory cost…';
+   try{
+     const result=await request('/api/service/htfo-pos/spas/wholesale-cost?'+new URLSearchParams({brand,model}));
+     if(revision!==costRevision||field.value)return;
+     if(result.found){field.value=(Number(result.wholesale_cents)/100).toFixed(2);field.placeholder='Factory pricebook cost'}
+     else {field.placeholder='No exact price — enter verified cost'}
+   }catch(e){if(revision===costRevision)field.placeholder='Cost unavailable — enter verified cost'}
+ }
+ spaBrand.addEventListener('change',refreshSpaWholesale);
+ spaModel.addEventListener('change',refreshSpaWholesale);
+ $('#singleSpaManualModel').addEventListener('input',refreshSpaWholesale);
+
  spaModel.addEventListener('change',()=>{
    $('#singleSpaManualModelLabel').hidden=spaModel.value!=='__custom';
    spaColors();renderSpaOptions();
@@ -183,7 +200,7 @@
    if(!['Monroeville','Wexford','Warehouse','In Transit'].includes(location))return;
    const button=$('#saveSingleSpa');button.disabled=true;
    try{
-     const payload={serial,brand,model,shell,cabinet,options,location,wholesale_cents:rawCost?dollars(rawCost):0};
+     const payload={serial,brand,model,shell,cabinet,options,location,wholesale_cents:rawCost?dollars(rawCost):null};
      if(!confirm('Add serial '+serial+' — '+brand+' '+model+' at '+location+' to inventory?'))return;
      const added=await request('/api/service/htfo-pos/spas',{method:'POST',body:JSON.stringify(payload)});
      $('#singleSpaStatus').textContent='Spa '+added.serial+' added to '+added.location+' inventory (unit #'+added.id+').';
