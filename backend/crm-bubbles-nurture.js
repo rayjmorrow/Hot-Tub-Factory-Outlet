@@ -42,9 +42,22 @@ export async function enrollBubblesLead(lead, cfg=settings()){
  ON CONFLICT DO NOTHING RETURNING submission_id`,[lead.submission_id,address,cfg.mode,now.toISOString(),token(),lead.tags.includes('duck-bucks-lead')?0:1]);
  return r.rowCount>0;
 }
+// Explicit one-shot internal delivery check. No website or GHL handoff.
+async function seedInternalTest(cfg){
+ const run=String(process.env.CRM_BUBBLES_TEST_RUN_ID||'');
+ if(cfg.mode!=='test'||cfg.addresses.size!==1||!/^htfo-test-[a-z0-9-]{1,50}$/.test(run))return;
+ const email=[...cfg.addresses][0];
+ const tags=['website-lead','duck-bucks-lead'];
+ const inserted=await q(`INSERT INTO crm_website_leads(submission_id,first_name,last_name,email,source,tags,note,payload,ghl_contact_status,ghl_opportunity_status)
+ VALUES($1,'HTFO','Internal Test',$2,'HTFO Internal Test - Hot Tub',$3::jsonb,'Internal delivery test only; exclude from sales metrics','{"bubbles_internal_test":true}'::jsonb,'test','test')
+ ON CONFLICT DO NOTHING RETURNING submission_id,received_at`,[run,email,JSON.stringify(tags)]);
+ if(!inserted.rowCount)return;
+ const enrolled=await enrollBubblesLead({...inserted.rows[0],email,tags},cfg);
+ console.log('BUBBLES_INTERNAL_TEST_SEEDED',JSON.stringify({run,enrolled}));
+}
 async function claim(cfg){
  return transaction(async query=>{
-   const r=await query(`SELECT e.*,l.first_name,l.last_name,l.phone,l.tags,l.source,l.pipeline_stage,l.lifecycle_stage,l.deleted_at,l.email current_email
+   const r=await query(`SELECT e.*,l.first_name,l.last_name,l.phone,l.tags,l.source,l.payload,l.pipeline_stage,l.lifecycle_stage,l.deleted_at,l.email current_email
     FROM crm_bubbles_enrollments e JOIN crm_website_leads l ON l.submission_id=e.submission_id
     WHERE e.mode=$1 AND e.status='active' AND e.next_due<=NOW()
     ORDER BY next_due LIMIT 1 FOR UPDATE OF e SKIP LOCKED`,[cfg.mode]);
@@ -71,7 +84,7 @@ async function stopReason(m,cfg){
  return r.rowCount?'Customer replied or opted out':null;
 }
 async function finish(m,status,error=null,providerId=null,logId=null){
- const next=m.next_step+1,completed=next>BUBBLES_STEPS.length;
+ const next=m.next_step+1,completed=next>BUBBLES_STEPS.length||(m.mode==='test'&&m.payload?.bubbles_internal_test===true&&m.next_step===1);
  await transaction(async query=>{
   await query(`UPDATE crm_bubbles_deliveries SET status=$3,error=$4,provider_id=$5,email_message_id=$6,
    sent_at=CASE WHEN $3='sent' THEN NOW() ELSE NULL END WHERE submission_id=$1 AND step=$2`,[m.submission_id,m.next_step,status,error,providerId,logId]);
@@ -88,6 +101,7 @@ export async function runBubblesNurture(){
  running=true;
  try{
   await ensureBubblesSchema();
+  await seedInternalTest(cfg);
   // Crash or uncertain provider outcome: quarantine rather than sending twice.
   await q("UPDATE crm_bubbles_enrollments SET status='review',last_error='Interrupted send; inspect provider before retry' WHERE status='sending' AND updated_at < NOW()-interval '10 minutes'");
   for(let i=0;i<15;i++){
@@ -112,6 +126,7 @@ export async function runBubblesNurture(){
     await q(`UPDATE crm_email_messages SET status='accepted',accepted_at=NOW(),last_event_at=NOW(),provider_id=$2,gmail_thread_id=$3,gmail_message_id_header=$4 WHERE id=$1`,
      [logId,result.messageId,result.threadId,result.messageIdHeader]);
     await finish(m,'sent',null,result.messageId,logId);
+    if(m.mode==='test'&&m.payload?.bubbles_internal_test===true)console.log('BUBBLES_INTERNAL_TEST_ACCEPTED',JSON.stringify({run:m.submission_id,step:m.next_step}));
    }catch(e){
     // A provider may have accepted the email even if its response was interrupted.
     // Any error after claim is held for human reconciliation, not automatic retry.
