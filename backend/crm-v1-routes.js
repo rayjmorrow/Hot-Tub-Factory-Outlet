@@ -656,7 +656,8 @@ router.post('/crm/v1/sales-drafts/:id/execute',...guard,salesIdentity,async(req,
   if(!salesAdmin(req)&&String(draft.owner_user_id)!==String(req.user.sub))return res.status(403).json({error:'Salesperson must own this agreement'});
   if((await q('SELECT 1 FROM crm_sales_executed_contracts WHERE draft_id=$1',[draft.id])).rowCount)return res.status(409).json({error:'Agreement is already executed; retrieve the signed copy'});
   const d=validateSalesDraft(draft.document);
-  await requireAgreementReservation(q,draft.id,d.spa);
+  if(draft.archived_at)return res.status(409).json({error:'This agreement is archived.'});
+  if(req.body.version!==undefined&&Number(req.body.version)!==draft.version)return res.status(409).json({error:'Agreement changed. Reopen it before signing.'});
   if(d.msrp<=0||!d.customer.email||!d.customer.first_name||!d.customer.last_name||!d.spa.brand||!d.spa.model)return res.status(400).json({error:'Complete customer email, name, spa and MSRP before signing'});
   const customerName=String(req.body.customer_name||'').trim(),salesName=String(req.body.salesperson_name||'').trim();
   if(customerName.length<3||salesName.length<3)return res.status(400).json({error:'Both printed signer names required'});
@@ -664,12 +665,27 @@ router.post('/crm/v1/sales-drafts/:id/execute',...guard,salesIdentity,async(req,
   const ownerEmail='ray@hottubfactoryoutlet.com',salesEmail=staffEmail(req.user);
   if(!salesEmail||!salesEmail.includes('@'))return res.status(409).json({error:'Salesperson email is not configured'});
   const executedAt=new Date();
-  let hash,invoiceNumber;
+  let hash,invoiceNumber,operationsCustomerId;
   await ensure();
   await transaction(async run=>{
-  const locked=(await run('SELECT version FROM crm_sales_drafts WHERE id=$1 FOR UPDATE',[draft.id])).rows[0];
-  if(locked?.version!==draft.version)throw Error('Agreement changed. Reopen it before signing.');
-  await requireAgreementReservation(run,draft.id,d.spa,true);
+  const locked=(await run('SELECT version,archived_at FROM crm_sales_drafts WHERE id=$1 FOR UPDATE',[draft.id])).rows[0];
+  if(!locked||locked.version!==draft.version||locked.archived_at)throw Error('Agreement changed or was archived. Reopen it before signing.');
+  if((await run('SELECT 1 FROM crm_sales_executed_contracts WHERE draft_id=$1',[draft.id])).rowCount)throw Error('Agreement is already finalized.');
+  if(d.spa.inventory_mode==='in_stock'){
+   const spa=d.spa;
+   if(!spa.serial)throw Error('Enter the exact serial number of the in-stock spa.');
+   const unit=(await run(`SELECT id,status,reserved_draft_id FROM htfo_inventory_spa WHERE serial=$1 AND ($2::bigint=0 OR id=$2) AND brand=$3 AND model=$4 AND coalesce(shell,'')=$5 AND coalesce(cabinet,'')=$6 AND coalesce(options,'')=$7 FOR UPDATE`,[spa.serial,spa.inventory_unit_id||0,spa.brand,spa.model,spa.shell||'',spa.cabinet||'',spa.manufacturer_add_ons||''])).rows[0];
+   if(!unit)throw Error('Stock serial and configuration must match inventory. Verify the spa or choose the listed physical unit.');
+   if(unit.status==='available'&&!unit.reserved_draft_id){
+    if(process.env.HTFO_INVENTORY_LIVE_RESERVATIONS!=='true')throw Error('Inventory reservations are not enabled. Contact management.');
+    if((await run("SELECT id FROM htfo_inventory_spa WHERE reserved_draft_id=$1 AND id<>$2 FOR UPDATE",[draft.id,unit.id])).rowCount)throw Error('Another spa is already reserved to this agreement. Contact management before changing units.');
+    await run("UPDATE htfo_inventory_spa SET status='reserved',reserved_draft_id=$2,updated_at=NOW() WHERE id=$1",[unit.id,draft.id]);
+    await run('INSERT INTO htfo_inventory_movements(spa_id,reason,actor_id) VALUES($1,$2,$3)',[unit.id,'Reserved at finalization for agreement '+draft.id,req.user.sub]);
+   }else if(unit.status!=='reserved'||String(unit.reserved_draft_id)!==String(draft.id))throw Error('This spa is already reserved or sold to another agreement.');
+   spa.inventory_unit_id=Number(unit.id);
+   await requireAgreementReservation(run,draft.id,spa,true);
+   if(Number(draft.document.spa.inventory_unit_id)!==Number(unit.id))await run('UPDATE crm_sales_drafts SET document=$2::jsonb WHERE id=$1',[draft.id,JSON.stringify(d)]);
+  }
   // Customer profile association: retain the CRM lead ID if known, otherwise resolve unambiguously by email.
   let submissionId=d.submission_id||null;
   if(!submissionId){
@@ -693,8 +709,14 @@ router.post('/crm/v1/sales-drafts/:id/execute',...guard,salesIdentity,async(req,
    (draft_id,submission_id,customer_email,salesperson_email,executed_document,customer_name,salesperson_name,customer_signature,salesperson_signature,terms_text,terms_version,pdf_data,pdf_sha256,executed_at,invoice_number)
    VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
    [draft.id,submissionId,d.customer.email,salesEmail,JSON.stringify(d),customerName,salesName,customer_png,salesperson_png,terms,termsVersion,pdf,hash,executedAt,invoiceNumber]);
+  // Confirm the handoff even if the defensive trigger deferred it.
+  const sync=(await run("SELECT htfo_link_signed_customer($1,$2::jsonb) AS outcome",[draft.id,JSON.stringify(d.customer)])).rows[0]?.outcome;
+  const linked=(await run("SELECT c.id FROM crm_signed_customer_links l JOIN service_customers c ON c.id=l.customer_id WHERE l.draft_id=$1 AND c.active AND c.archived_at IS NULL",[draft.id])).rows[0];
+  if(!linked)throw Error(sync==='review'?'Operations customer has duplicate or archived matches. Contact management to resolve.':'Operations customer could not be linked. No signed agreement was saved; contact management.');
+  operationsCustomerId=linked.id;
+
   });
-  res.status(201).json({ok:true,draft_id:draft.id,invoice_number:invoiceNumber,sha256:hash,stored:true,delivery:'pending'});
+  res.status(201).json({ok:true,draft_id:draft.id,invoice_number:invoiceNumber,sha256:hash,stored:true,operations_customer_id:operationsCustomerId,document:d,delivery:'pending'});
  }catch(e){res.status(400).json({error:e.message||'Could not execute contract'})}
 });
 router.get('/crm/v1/leads/:submissionId/signed-contracts',...guard,salesIdentity,async(req,res)=>{
