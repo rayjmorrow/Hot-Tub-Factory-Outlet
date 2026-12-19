@@ -9,7 +9,7 @@ import { duckBucksMessage, voucherPrintPage } from './crm-duck-bucks.js';
 import { emailOf, settings, enrollmentAllowed, shouldStop } from './crm-bubbles-policy.js';
 const token = () => randomBytes(24).toString('hex');
 export const bubblesRouter = express.Router();
-let initialized, running=false;
+let initialized, running=false, cutoverReconciled=false;
 
 export async function ensureBubblesSchema(){
  if(!initialized)initialized=q(`
@@ -33,6 +33,10 @@ export async function ensureBubblesSchema(){
  submission_id TEXT PRIMARY KEY REFERENCES crm_website_leads(submission_id) ON DELETE CASCADE,
  phone TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued',
  provider_id TEXT, provider_status TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE(phone,mode));
+ CREATE TABLE IF NOT EXISTS crm_bubbles_staff_alerts(
+ submission_id TEXT NOT NULL REFERENCES crm_website_leads(submission_id) ON DELETE CASCADE,
+ channel TEXT NOT NULL, recipient TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued',
+ provider_id TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(submission_id,channel,recipient));
  `).catch(error=>{initialized=null;throw error});
  return initialized;
 }
@@ -47,7 +51,49 @@ export async function queueBubblesIntroSms(lead,cfg=settings()){
  await ensureBubblesSchema();
  await q("INSERT INTO crm_bubbles_intro_sms(submission_id,phone,mode) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",[lead.submission_id,phone,cfg.mode]);
 }
+function staffRecipients(){
+ const emails=[...new Set(String(process.env.CRM_BUBBLES_STAFF_EMAILS||'').split(',').map(emailOf).filter(x=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)))].slice(0,5);
+ const phones=[...new Set(String(process.env.CRM_BUBBLES_STAFF_PHONES||'').split(',').map(normalizedPhone).filter(Boolean))].slice(0,5);
+ return [...emails.map(recipient=>['email',recipient]),...phones.map(recipient=>['sms',recipient])];
+}
+async function queueStaffAlerts(lead,cfg){
+ if(cfg.mode!=='enabled'||!lead.tags?.includes('website-lead')||Date.parse(lead.received_at)<cfg.cutover)return;
+ const recipients=staffRecipients();if(!recipients.length)return;
+ await ensureBubblesSchema();
+ await transaction(async query=>{
+  const r=await query(`UPDATE crm_website_leads SET assigned_to=coalesce(nullif(trim(assigned_to),''),'Steve Wiseman'),has_opportunity=true,
+   updated_at=NOW() WHERE submission_id=$1 AND deleted_at IS NULL RETURNING assigned_to,received_at`,[lead.submission_id]);
+  if(!r.rowCount)return;
+  await query(`INSERT INTO crm_tasks(submission_id,title,due_at,assigned_to,created_by)
+  SELECT $1,'Respond to new lead within 5 minutes',$2::timestamptz+interval '5 minutes',$3,'Bubbles automation'
+  WHERE NOT EXISTS(SELECT 1 FROM crm_tasks WHERE submission_id=$1 AND created_by='Bubbles automation' AND title='Respond to new lead within 5 minutes')`,[lead.submission_id,r.rows[0].received_at,r.rows[0].assigned_to]);
+  for(const [channel,recipient] of recipients)await query("INSERT INTO crm_bubbles_staff_alerts(submission_id,channel,recipient) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",[lead.submission_id,channel,recipient]);
+ });
+}
+async function runStaffAlerts(cfg){
+ if(cfg.mode!=='enabled')return;
+ for(let i=0;i<10;i++){
+  if(settings().mode!==cfg.mode)break;
+  const m=await transaction(async query=>{
+   const r=await query(`SELECT s.*,l.first_name,l.last_name,l.phone,l.email,l.source,l.assigned_to,l.deleted_at
+   FROM crm_bubbles_staff_alerts s JOIN crm_website_leads l ON l.submission_id=s.submission_id
+   WHERE s.status='queued' ORDER BY s.updated_at LIMIT 1 FOR UPDATE OF s SKIP LOCKED`);
+   const row=r.rows[0];if(!row)return null;
+   await query("UPDATE crm_bubbles_staff_alerts SET status='sending',updated_at=NOW() WHERE submission_id=$1 AND channel=$2 AND recipient=$3",[row.submission_id,row.channel,row.recipient]);return row;
+  });
+  if(!m)break;
+  const key=[m.submission_id,m.channel,m.recipient];
+  try{
+   if(m.deleted_at||!staffRecipients().some(([ch,dest])=>ch===m.channel&&dest===m.recipient)){await q("UPDATE crm_bubbles_staff_alerts SET status='suppressed',updated_at=NOW() WHERE submission_id=$1 AND channel=$2 AND recipient=$3",key);continue;}
+   const name=[m.first_name,m.last_name].filter(Boolean).join(' ');
+   const message=['NEW HTFO LEAD','Name: '+name,'Phone: '+(m.phone||'Not provided'),'Email: '+(m.email||'Not provided'),'Source: '+(m.source||'Website'),'Assigned to: '+(m.assigned_to||'Steve Wiseman')].join('\n');
+   const result=m.channel==='sms'?await sendTwilioSms(m.recipient,message):await sendCrmEmailWithGmail({from:cfg.sender,replyTo:cfg.sender,to:m.recipient,subject:'New HTFO Lead - '+name,message,senderName:'Hot Tub Factory Outlet CRM'});
+   await q("UPDATE crm_bubbles_staff_alerts SET status='accepted',provider_id=$4,updated_at=NOW() WHERE submission_id=$1 AND channel=$2 AND recipient=$3",[...key,result.sid||result.messageId||null]);
+  }catch(e){await q("UPDATE crm_bubbles_staff_alerts SET status='review',updated_at=NOW() WHERE submission_id=$1 AND channel=$2 AND recipient=$3",key).catch(()=>{});console.error('Bubbles staff alert requires review',e.code||e.name);}
+ }
+}
 export async function enrollBubblesLead(lead, cfg=settings()){
+ await queueStaffAlerts(lead,cfg).catch(e=>console.error('Bubbles staff alert enrollment failed',e.code||e.name));
  await queueBubblesIntroSms(lead,cfg).catch(e=>console.error('Bubbles SMS enrollment failed',e.code||e.name));
  if(!enrollmentAllowed(lead,cfg))return false;
  await ensureBubblesSchema();
@@ -141,13 +187,37 @@ async function finish(m,status,error=null,providerId=null,logId=null){
      new Date(m.next_step===0?Date.now():Math.max(dueAt(m.started_at,next).getTime(),Date.now()+86400000)).toISOString():m.next_due,error]);
  });
 }
+async function reconcileCutover(cfg){
+ if(cfg.mode!=='enabled'||cutoverReconciled||Date.now()-cfg.cutover>15*60000)return;
+ const r=await q(`SELECT submission_id,first_name,last_name,email,phone,tags,payload,received_at FROM crm_website_leads
+ WHERE received_at >= $1 AND received_at <= NOW() AND deleted_at IS NULL AND tags ? 'website-lead'
+ AND payload ? 'firstName' AND NOT (payload ? 'bubbles_internal_test') ORDER BY received_at LIMIT 200`,[new Date(cfg.cutover).toISOString()]);
+ for(const l of r.rows)await enrollBubblesLead(l,cfg);
+ cutoverReconciled=true;console.log('BUBBLES_CUTOVER_RECONCILED',JSON.stringify({count:r.rows.length}));
+}
+async function pollTestSms(cfg){
+ if(cfg.mode!=='test')return;
+ const r=await q("SELECT submission_id,provider_id,provider_status FROM crm_bubbles_intro_sms WHERE mode='test' AND status='accepted' AND provider_id IS NOT NULL AND provider_status NOT IN ('delivered','undelivered','failed') AND updated_at>NOW()-interval '1 day'");
+ const sid=process.env.TWILIO_ACCOUNT_SID,auth=process.env.TWILIO_AUTH_TOKEN;
+ if(!sid||!auth)return;
+ for(const m of r.rows){
+  const resp=await fetch('https://api.twilio.com/2010-04-01/Accounts/'+encodeURIComponent(sid)+'/Messages/'+encodeURIComponent(m.provider_id)+'.json',{signal:AbortSignal.timeout(8000),headers:{Authorization:'Basic '+Buffer.from(sid+':'+auth).toString('base64')}});
+  if(!resp.ok)continue;const j=await resp.json();if(!j.status||j.status===m.provider_status)continue;
+  await q("UPDATE crm_bubbles_intro_sms SET provider_status=$2,updated_at=NOW() WHERE submission_id=$1",[m.submission_id,j.status]);
+  await q("UPDATE crm_sms_messages SET status=$2 WHERE twilio_sid=$1",[m.provider_id,j.status]);
+  console.log('BUBBLES_TEST_SMS_PROVIDER_STATUS',JSON.stringify({run:m.submission_id,status:j.status}));
+ }
+}
 export async function runBubblesNurture(){
  const cfg=settings();if(running||cfg.mode==='paused')return;
  running=true;
  try{
   await ensureBubblesSchema();
   await seedInternalTest(cfg);
+  await reconcileCutover(cfg).catch(e=>console.error('Bubbles cutover reconciliation error',e.code||e.name));
   await runIntroSms(cfg).catch(e=>console.error('Bubbles SMS worker error',e.code||e.name));
+  await runStaffAlerts(cfg).catch(e=>console.error('Bubbles staff alert worker error',e.code||e.name));
+  await pollTestSms(cfg).catch(e=>console.error('Bubbles SMS status check error',e.code||e.name));
   // Crash or uncertain provider outcome: quarantine rather than sending twice.
   await q("UPDATE crm_bubbles_enrollments SET status='review',last_error='Interrupted send; inspect provider before retry' WHERE status='sending' AND updated_at < NOW()-interval '10 minutes'");
   for(let i=0;i<15;i++){
