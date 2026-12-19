@@ -440,7 +440,7 @@ function refreshSigningMethod(){
  Q('#saTermsAck').closest('label').style.display=remote?'none':'flex';
  Q('#saRemoteDestination').textContent='Send a 7-day signing link by '+(channel==='email'?'email to '+(email||'—'):'text to '+(phone||'—'));
  Q('#saRemoteResult').textContent='';
- Q('#saSignStatus').textContent=remote?'Save your agreement first. Sign as the salesperson, then click Send. The customer signs on their device.':'Review the agreement together, sign and confirm consent before finalizing.';
+ Q('#saSignStatus').textContent=remote?'Sign as the salesperson, then click Send. The agreement is saved automatically and the customer signs on their device.':'Review the agreement together, sign and confirm consent before finalizing.';
 }
 dialog.querySelectorAll('input[name="saSigningMethod"]').forEach(el=>el.addEventListener('change',refreshSigningMethod));
 Q('#saForm').addEventListener('input',e=>{if(e.target.matches('[data-customer="email"],[data-customer="phone"]'))refreshSigningMethod()});
@@ -449,7 +449,9 @@ Q('#saSendRemote').onclick=async()=>{
  const status=Q('#saRemoteResult');
  status.setAttribute('role','status');
  if(!signedTermsVersion){status.textContent='Final contract terms must be owner-approved before sending.';return}
- if(!record?.id||dirty){status.textContent='Save the current agreement before sending to the customer.';return}
+ if(record?.executed){status.textContent='This agreement is already finalized.';return}
+ if(!Q('#saForm').reportValidity()){status.textContent='Complete the highlighted agreement field.';return}
+ if(!checkPaymentPhotosRequired()){status.textContent=Q('#saMessage').textContent;return}
  if(!signaturePads.saStaffPad.hasInk()){status.textContent='Salesperson must draw or adopt their signature before sending.';return}
  const staff_name=Q('#saStaffSigner').value.trim();
  if(staff_name.length<3){status.textContent='Enter the salesperson’s full name.';return}
@@ -457,9 +459,27 @@ Q('#saSendRemote').onclick=async()=>{
  if(!['email','sms'].includes(channel)||busy||Q('#saSendRemote').disabled)return;
  const to=Q('[data-customer="'+(channel==='email'?'email':'phone')+'"]').value.trim();
  if(!to){status.textContent='Enter a customer '+(channel==='email'?'email address':'mobile number')+'.';return}
- busy=true;Q('#saForm').inert=true;Q('#saSendRemote').disabled=true;status.textContent='Sending secure 7-day review link…';
+ const staff_signature=signaturePads.saStaffPad.image();
+ busy=true;Q('#saForm').inert=true;Q('#saSendRemote').disabled=true;status.textContent='Saving and sending secure review link…';
  try{
-  const result=await api('/crm/v1/sales-drafts/'+record.id+'/send-for-signing',{method:'POST',body:JSON.stringify({channel,terms_version:signedTermsVersion,staff_name,staff_signature:signaturePads.saStaffPad.image()})});
+  const d=data();
+  if(d.spa.inventory_mode==='in_stock'){
+   const units=await api('/htfo-pos/spas');
+   const unit=units.find(x=>Number(x.id)===d.spa.inventory_unit_id)||units.find(x=>x.serial===d.spa.serial);
+   if(!unit||unit.serial!==d.spa.serial)throw Error('Select the matching physical spa or enter its exact inventory serial.');
+   if(d.spa.inventory_unit_id!==Number(unit.id)){dirty=true;d.spa.inventory_unit_id=Number(unit.id)}
+  }
+  if(!record?.id||dirty){
+   const previous=record;
+   record=await api(previous?.id?'/crm/v1/sales-drafts/'+previous.id:'/crm/v1/sales-drafts',{method:previous?.id?'PUT':'POST',body:JSON.stringify(previous?.id?{...d,version:previous.version}:d)});
+   dirty=false;Q('#saNumber').textContent='DRAFT-'+String(record.id).padStart(5,'0');Q('#saSaved').textContent='Saved';
+  }
+  await uploadCheckPhotos(record);
+  if(d.spa.inventory_mode==='in_stock'){
+   await api('/htfo-pos/spas/'+d.spa.inventory_unit_id+'/reserve',{method:'POST',body:JSON.stringify({draft_id:Number(record.id)})});
+   Q('#saStockSelect').dataset.savedId=String(d.spa.inventory_unit_id);
+  }
+  const result=await api('/crm/v1/sales-drafts/'+record.id+'/send-for-signing',{method:'POST',body:JSON.stringify({channel,terms_version:signedTermsVersion,staff_name,staff_signature})});
   status.textContent='Review request submitted by '+result.channel+' to '+result.destination+'. The provider accepted it; customer delivery is not yet confirmed. Customer can sign or request corrections.';
  }catch(e){status.textContent='Not sent: '+e.message}
  finally{busy=false;Q('#saForm').inert=false;Q('#saSendRemote').disabled=false}
@@ -553,7 +573,7 @@ async function refreshStock(){
  try{
   availableSpas=await api('/htfo-pos/spas');
   const prior=Number(select.value||select.dataset.savedId)||0;
-  select.innerHTML='<option value="">Choose available physical unit</option>'+availableSpas.filter(x=>x.status==='available'||x.id===prior).map(x=>'<option value="'+Number(x.id)+'">'+html(x.brand+' '+x.model+' · '+x.shell+' / '+x.cabinet+' · Serial '+x.serial+' · '+x.location+' · '+x.status)+'</option>').join('');
+  select.innerHTML='<option value="">Choose available physical unit</option>'+availableSpas.filter(x=>x.status==='available'||Number(x.id)===prior).map(x=>'<option value="'+Number(x.id)+'">'+html(x.brand+' '+x.model+' · '+x.shell+' / '+x.cabinet+' · Serial '+x.serial+' · '+x.location+' · '+x.status)+'</option>').join('');
   select.value=prior?String(prior):'';
   result.textContent='Choose an available physical spa or enter its exact serial number. Finalize reserves the unit automatically.';
  }catch(e){result.textContent='Inventory lookup failed: '+e.message}
@@ -567,19 +587,20 @@ Q('#saInventoryMode').onchange=()=>{
 };
 Q('#saReloadStock').onclick=refreshStock;
 Q('#saStockSelect').onchange=()=>{
- const unit=availableSpas.find(x=>x.id===Number(Q('#saStockSelect').value));
+ const unit=availableSpas.find(x=>Number(x.id)===Number(Q('#saStockSelect').value));
  if(!unit)return;
+ const sameModel=Q('#saBrand').value===unit.brand&&Q('#saModel').value===unit.model;
  Q('#saBrand').value=unit.brand;modelOptions(unit.model);Q('#saModel').value=unit.model;
  populateConfiguration({shell:unit.shell,cabinet:unit.cabinet,manufacturer_add_ons:unit.options});
  Q('#saSerial').value=unit.serial;Q('#saStockSelect').dataset.savedId=String(unit.id);
- applyModelPrice();changed();
+ if(!sameModel)applyModelPrice();changed();
  Q('#saStockStatus').textContent='Selected serial '+unit.serial+'. Finalize reserves this unit automatically.';
 };
 Q('#saReserveStock').onclick=async()=>{
  if(!record?.id||dirty)return Q('#saStockStatus').textContent='Save this draft with the selected unit before reservation.';
  const id=Number(Q('#saStockSelect').value);
  if(!id)return Q('#saStockStatus').textContent='Choose a unit first.';
- try{const r=await api('/htfo-pos/spas/'+id+'/reserve',{method:'POST',body:JSON.stringify({draft_id:record.id})});Q('#saStockStatus').textContent='Reserved serial '+r.serial+' to agreement #'+record.id+'. Other salespeople cannot reserve it.';await refreshStock()}
+ try{const r=await api('/htfo-pos/spas/'+id+'/reserve',{method:'POST',body:JSON.stringify({draft_id:Number(record.id)})});Q('#saStockStatus').textContent='Reserved serial '+r.serial+' to agreement #'+record.id+'. Other salespeople cannot reserve it.';await refreshStock()}
  catch(e){Q('#saStockStatus').textContent='Reservation not completed: '+e.message}
 };
 Q('#saReceiveSpa').onclick=async()=>{
