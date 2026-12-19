@@ -25,6 +25,6 @@ export function duckBucksMessage({firstName,lastName,source,issuedAt}){
  const imageUrl=url.href;
  const body=paragraphs.join('\n\n')+'\n\n'+imageUrl;
  const html=paragraphs.map(p=>'<p>'+escapeHtml(p)+'</p>').join('')+
-  '<img alt="Personalized Duck Bucks voucher for '+escapeHtml(name)+'" src="'+escapeHtml(imageUrl)+'" width="836" style="display:block;max-width:100%;height:auto;clear:both;">';
+  '<p><a href="'+escapeHtml(imageUrl)+'" target="_blank" rel="noopener noreferrer">Open full-size voucher to enlarge, save or print</a></p><a href="'+escapeHtml(imageUrl)+'" target="_blank" rel="noopener noreferrer"><img alt="Personalized Duck Bucks voucher for '+escapeHtml(name)+'" src="'+escapeHtml(imageUrl)+'" width="836" style="display:block;max-width:100%;height:auto;clear:both;"></a>';
  return {subject:'Your personalized Duck Bucks voucher, '+first,body,html,imageUrl,issued,senderName:'Hot Tub Factory Outlet'};
 }

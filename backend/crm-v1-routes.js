@@ -476,7 +476,7 @@ async function ensureSalesDrafts(){await q(`CREATE TABLE IF NOT EXISTS crm_sales
 function validateSalesDraft(input){
  const text=(v,max=500)=>String(v??'').trim().slice(0,max);
  const cents=(v,label)=>{if(!Number.isSafeInteger(v)||v<0||v>100000000)throw new Error('Invalid '+label);return v};
- const customer={};for(const k of ['first_name','last_name','email','phone','secondary_phone','street','city','state','zip'])customer[k]=text(input.customer?.[k]);
+ const customer={};for(const k of ['first_name','last_name','email','phone','secondary_first_name','secondary_last_name','secondary_phone','street','city','state','zip'])customer[k]=text(input.customer?.[k]);
  const spa={};for(const k of ['brand','model','year','shell','cabinet','serial','manufacturer_add_ons'])spa[k]=text(input.spa?.[k]);
  spa.inventory_mode=input.spa?.inventory_mode==='in_stock'?'in_stock':'special_order';spa.inventory_unit_id=spa.inventory_mode==='in_stock'?(Number.isSafeInteger(Number(input.spa?.inventory_unit_id))?Number(input.spa.inventory_unit_id):0):0;
  const msrp=cents(input.msrp,'MSRP'),discount=cents(input.discount,'discount');
