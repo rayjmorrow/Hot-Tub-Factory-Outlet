@@ -61,7 +61,7 @@ export function remoteAgreementRouter({q,guard,salesIdentity,ensureSalesDrafts,v
  router.post('/remote-customer/review',async(req,res)=>{
   res.setHeader('Cache-Control','no-store');
   try{const r=await tokenRecord(req.body.token);if(!r||r.status!=='pending'||r.version!==r.current_version)return res.status(410).json({error:'Link expired or agreement changed'});
-   const d=r.frozen_document;res.json({id:r.draft_id,customer:d.customer.first_name+' '+d.customer.last_name,customer_details:d.customer,contract_date:d.contract_date,finance:d.finance,spa:d.spa,items:d.items,msrp:d.msrp,discount:d.discount,totals:d.totals,notes:d.notes,terms:r.terms,terms_version:r.terms_version});
+   const d=r.frozen_document;res.json({id:r.draft_id,customer:d.customer.first_name+' '+d.customer.last_name,customer_details:d.customer,contract_date:d.contract_date,finance:d.finance,spa:d.spa,items:d.items,msrp:d.msrp,discount:d.discount,manual_discount:d.manual_discount,promo_code:d.promo_code,promo_discount:d.promo_discount,totals:d.totals,notes:d.notes,terms:r.terms,terms_version:r.terms_version});
   }catch(e){res.status(500).json({error:'Unable to load agreement'})}
  });
  router.post('/remote-customer/correction',async(req,res)=>{
