@@ -24,7 +24,7 @@ CREATE TABLE crm_email_events(email TEXT,event_type TEXT);
 CREATE TABLE crm_sms_messages(from_number TEXT,direction TEXT,body TEXT,created_at TIMESTAMPTZ DEFAULT NOW());
 `;
 test('database scheduler deduplication, delivery logging, suppressions, and uncertain send hold',async()=>{
- Object.assign(process.env,{CRM_BUBBLES_MODE:'test',CRM_BUBBLES_TEST_EMAILS:'one@example.com,two@example.com,three@example.com',CRM_BUBBLES_FROM_EMAIL:'steve@example.com',CRM_BUBBLES_POSTAL_ADDRESS:'Test postal address'});
+ Object.assign(process.env,{CRM_BUBBLES_MODE:'test',CRM_BUBBLES_TEST_EMAILS:'one@example.com,two@example.com,three@example.com,four@example.com',CRM_BUBBLES_FROM_EMAIL:'steve@example.com',CRM_BUBBLES_POSTAL_ADDRESS:'Test postal address'});
  await db.exec(schema);await ensureBubblesSchema();
  const newLead=async(id,email)=>{
   await q("INSERT INTO crm_website_leads(submission_id,first_name,email,tags) VALUES($1,'Test',$2,'[\"website-lead\",\"duck-bucks-lead\"]')",[id,email]);
@@ -53,6 +53,16 @@ test('database scheduler deduplication, delivery logging, suppressions, and unce
  await runBubblesNurture();assert.equal(sends.length,2);
  assert.equal((await q("SELECT status FROM crm_bubbles_enrollments WHERE submission_id='l3'")).rows[0].status,'review');
  await runBubblesNurture();assert.equal(sends.length,2);
- process.env.CRM_BUBBLES_MODE='paused';await runBubblesNurture();assert.equal(sends.length,2);
+ const lead4=await newLead('l4','four@example.com');await enrollBubblesLead(lead4);
+ for(let step=1;step<=10;step++){
+  // Accelerate the test clock by making just the current step due.
+  await q("UPDATE crm_bubbles_enrollments SET next_due=NOW() WHERE submission_id='l4'");
+  await runBubblesNurture();
+  assert.equal(sends.length,2+step);
+  assert.equal((await q("SELECT count(*)::int n FROM crm_bubbles_deliveries WHERE submission_id='l4' AND status='sent'")).rows[0].n,step);
+ }
+ assert.equal((await q("SELECT status FROM crm_bubbles_enrollments WHERE submission_id='l4'")).rows[0].status,'completed');
+ await runBubblesNurture();assert.equal(sends.length,12);
+ process.env.CRM_BUBBLES_MODE='paused';await runBubblesNurture();assert.equal(sends.length,12);
  await db.close();
 });
