@@ -52,7 +52,7 @@ export async function sendSignedPdfWithGmail({from,to,recipient,subject,message,
  return {id:result.id};
 }
 
-export async function sendCrmEmailWithGmail({from,to,recipient,subject,message,replyTo,html}){
+export async function sendCrmEmailWithGmail({from,to,recipient,subject,message,replyTo,html,senderName}){
   const sender=cleanHeader(from),destination=cleanHeader(to),reply=cleanHeader(replyTo||from);
   const valid=v=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
   if(!valid(sender)||!valid(destination)||!valid(reply))throw Error('CRM sender, recipient, or reply-to email is invalid');
@@ -60,7 +60,9 @@ export async function sendCrmEmailWithGmail({from,to,recipient,subject,message,r
   const recipientHeader=recipient?'"'+cleanHeader(recipient).replace(/"/g,'')+'" <'+destination+'>':destination;
   const subjectHeader=/[^\x20-\x7e]/.test(String(subject))?'=?UTF-8?B?'+Buffer.from(String(subject)).toString('base64')+'?=':cleanHeader(subject);
   const messageIdHeader='<'+crypto.randomUUID()+'@'+sender.split('@')[1]+'>';
-  const headers=['From: '+sender,'To: '+recipientHeader,'Reply-To: '+reply,'Subject: '+subjectHeader,
+  const display=cleanHeader(senderName).replace(/"/g,'');
+  const fromHeader=display?'"'+display+'" <'+sender+'>':sender;
+  const headers=['From: '+fromHeader,'To: '+recipientHeader,'Reply-To: '+reply,'Subject: '+subjectHeader,
     'Message-ID: '+messageIdHeader,'MIME-Version: 1.0'];
   const mimePart=(type,value)=>['Content-Type: '+type+'; charset=UTF-8','Content-Transfer-Encoding: base64','',
     ...(Buffer.from(String(value||'')).toString('base64').match(/.{1,76}/g)||[''])];

@@ -1,0 +1,145 @@
+import { randomBytes } from 'node:crypto';
+import express from 'express';
+import { q, transaction } from './service-db.js';
+import { sendCrmEmailWithGmail } from './crm-gmail-contract-send.js';
+import { BUBBLES_STEPS, dueAt, renderBubblesStep } from './crm-bubbles-templates.js';
+
+import { emailOf, settings, enrollmentAllowed, shouldStop } from './crm-bubbles-policy.js';
+const token = () => randomBytes(24).toString('hex');
+export const bubblesRouter = express.Router();
+let initialized, running=false;
+
+export async function ensureBubblesSchema(){
+ if(!initialized)initialized=q(`
+ CREATE TABLE IF NOT EXISTS crm_bubbles_enrollments(
+   submission_id TEXT PRIMARY KEY REFERENCES crm_website_leads(submission_id) ON DELETE CASCADE,
+   email TEXT NOT NULL UNIQUE, mode TEXT NOT NULL CHECK(mode IN ('test','enabled')),
+   started_at TIMESTAMPTZ NOT NULL, next_step INTEGER NOT NULL DEFAULT 1,
+   next_due TIMESTAMPTZ NOT NULL, status TEXT NOT NULL DEFAULT 'active',
+   unsubscribe_token TEXT NOT NULL UNIQUE, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+   last_error TEXT
+ );
+ CREATE TABLE IF NOT EXISTS crm_bubbles_optouts(email TEXT PRIMARY KEY, opted_out_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+ CREATE TABLE IF NOT EXISTS crm_bubbles_deliveries(
+   submission_id TEXT NOT NULL REFERENCES crm_bubbles_enrollments(submission_id) ON DELETE CASCADE,
+   step INTEGER NOT NULL, status TEXT NOT NULL, attempted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+   sent_at TIMESTAMPTZ, provider_id TEXT, error TEXT, email_message_id BIGINT,
+   PRIMARY KEY(submission_id,step)
+ );
+ CREATE INDEX IF NOT EXISTS idx_bubbles_due ON crm_bubbles_enrollments(mode,status,next_due);
+ `).catch(error=>{initialized=null;throw error});
+ return initialized;
+}
+export async function enrollBubblesLead(lead, cfg=settings()){
+ if(!enrollmentAllowed(lead,cfg))return false;
+ await ensureBubblesSchema();
+ const address=emailOf(lead.email);
+ const now=new Date();
+ const r=await q(`INSERT INTO crm_bubbles_enrollments(submission_id,email,mode,started_at,next_due,unsubscribe_token)
+ SELECT $1,$2,$3,$4,$4,$5 WHERE NOT EXISTS (SELECT 1 FROM crm_bubbles_optouts WHERE email=$2)
+ AND NOT EXISTS (SELECT 1 FROM crm_email_messages WHERE lower(trim(to_email))=$2 AND (unsubscribed_at IS NOT NULL OR complained_at IS NOT NULL))
+ ON CONFLICT DO NOTHING RETURNING submission_id`,[lead.submission_id,address,cfg.mode,now.toISOString(),token()]);
+ return r.rowCount>0;
+}
+async function claim(cfg){
+ return transaction(async query=>{
+   const r=await query(`SELECT e.*,l.first_name,l.last_name,l.phone,l.tags,l.pipeline_stage,l.lifecycle_stage,l.deleted_at,l.email current_email
+    FROM crm_bubbles_enrollments e JOIN crm_website_leads l ON l.submission_id=e.submission_id
+    WHERE e.mode=$1 AND e.status='active' AND e.next_due<=NOW()
+    ORDER BY next_due LIMIT 1 FOR UPDATE OF e SKIP LOCKED`,[cfg.mode]);
+   const m=r.rows[0];if(!m)return null;
+   // Claim and record the attempt atomically. Never auto-retry after an uncertain provider outcome.
+   await query("UPDATE crm_bubbles_enrollments SET status='sending',updated_at=NOW() WHERE submission_id=$1",[m.submission_id]);
+   const inserted=await query("INSERT INTO crm_bubbles_deliveries(submission_id,step,status) VALUES($1,$2,'sending') ON CONFLICT DO NOTHING RETURNING step",[m.submission_id,m.next_step]);
+   if(!inserted.rowCount){await query("UPDATE crm_bubbles_enrollments SET status='review',last_error='Duplicate attempt prevented' WHERE submission_id=$1",[m.submission_id]);return null}
+   return m;
+ });
+}
+async function stopReason(m,cfg){
+ if(shouldStop(m)||emailOf(m.current_email)!==m.email)return 'Lead stage or email changed';
+ if(cfg.mode==='test'&&!cfg.addresses.has(m.email))return 'Not in test allowlist';
+ const r=await q(`SELECT 1 WHERE EXISTS (SELECT 1 FROM crm_bubbles_optouts WHERE email=$1)
+ OR EXISTS (SELECT 1 FROM crm_email_messages WHERE lower(trim(to_email))=$1 AND (unsubscribed_at IS NOT NULL OR complained_at IS NOT NULL))
+ OR EXISTS (SELECT 1 FROM crm_email_events WHERE lower(trim(email))=$1 AND event_type IN ('unsubscribed','complained'))
+ OR EXISTS (SELECT 1 FROM crm_email_messages x JOIN crm_website_leads l ON l.submission_id=x.submission_id
+  WHERE lower(trim(l.email))=$1 AND x.direction='inbound' AND coalesce(x.received_at,x.created_at)>=$2)
+ OR EXISTS (SELECT 1 FROM crm_sms_messages WHERE direction IN ('inbound','inbound-shadow')
+  AND right(regexp_replace(from_number,'[^0-9]','','g'),10)=right(regexp_replace(coalesce($3,''),'[^0-9]','','g'),10)
+  AND length(regexp_replace(coalesce($3,''),'[^0-9]','','g'))>=10
+  AND (created_at >= $2 OR upper(trim(body)) IN ('STOP','STOPALL','UNSUBSCRIBE','CANCEL','END','QUIT')))`,[m.email,m.started_at,m.phone]);
+ return r.rowCount?'Customer replied or opted out':null;
+}
+async function finish(m,status,error=null,providerId=null,logId=null){
+ const next=m.next_step+1,completed=next>BUBBLES_STEPS.length;
+ await transaction(async query=>{
+  await query(`UPDATE crm_bubbles_deliveries SET status=$3,error=$4,provider_id=$5,email_message_id=$6,
+   sent_at=CASE WHEN $3='sent' THEN NOW() ELSE NULL END WHERE submission_id=$1 AND step=$2`,[m.submission_id,m.next_step,status,error,providerId,logId]);
+  const state=status==='sent'?(completed?'completed':'active'):status==='suppressed'?'stopped':'review';
+  // Preserve explicit opt-out even if it raced an in-flight delivery.
+  await query(`UPDATE crm_bubbles_enrollments SET status=CASE WHEN status='stopped' THEN status ELSE $2 END,
+    next_step=$3,next_due=$4,last_error=$5,updated_at=NOW() WHERE submission_id=$1`,
+    [m.submission_id,state,status==='sent'?next:m.next_step,status==='sent'&&!completed?
+     new Date(Math.max(dueAt(m.started_at,next).getTime(),Date.now()+86400000)).toISOString():m.next_due,error]);
+ });
+}
+export async function runBubblesNurture(){
+ const cfg=settings();if(running||cfg.mode==='paused')return;
+ running=true;
+ try{
+  await ensureBubblesSchema();
+  // Crash or uncertain provider outcome: quarantine rather than sending twice.
+  await q("UPDATE crm_bubbles_enrollments SET status='review',last_error='Interrupted send; inspect provider before retry' WHERE status='sending' AND updated_at < NOW()-interval '10 minutes'");
+  for(let i=0;i<15;i++){
+   if(settings().mode!==cfg.mode)break;
+   const m=await claim(cfg);if(!m)break;
+   let logId;
+   try{
+    const reason=await stopReason(m,cfg);
+    if(reason){await finish(m,'suppressed',reason);continue;}
+    const item=renderBubblesStep(m.next_step,m.first_name,{duckBucksEligible:Array.isArray(m.tags)&&m.tags.includes('duck-bucks-lead')});
+    const body=item.body+'\n\n'+cfg.postal+'\nUnsubscribe: '+cfg.origin+'/bubbles/unsubscribe/'+m.unsubscribe_token;
+    const log=await q(`INSERT INTO crm_email_messages(submission_id,to_email,subject,body,created_by,direction,from_email,status)
+     VALUES($1,$2,$3,$4,'Bubbles automation','outbound',$5,'sending') RETURNING id`,[m.submission_id,m.email,item.subject,body,cfg.sender]);
+    logId=log.rows[0].id;
+    if(settings().mode!==cfg.mode||await stopReason(m,cfg)){
+      await q("UPDATE crm_email_messages SET status='skipped' WHERE id=$1",[logId]);
+      await finish(m,'suppressed','Sending paused or recipient became ineligible',null,logId);continue;
+    }
+    const result=await sendCrmEmailWithGmail({from:cfg.sender,replyTo:cfg.sender,to:m.email,recipient:[m.first_name,m.last_name].filter(Boolean).join(' '),subject:item.subject,message:body,senderName:'Bubbles at Hot Tub Factory Outlet'});
+    await q(`UPDATE crm_email_messages SET status='accepted',accepted_at=NOW(),last_event_at=NOW(),provider_id=$2,gmail_thread_id=$3,gmail_message_id_header=$4 WHERE id=$1`,
+     [logId,result.messageId,result.threadId,result.messageIdHeader]);
+    await finish(m,'sent',null,result.messageId,logId);
+   }catch(e){
+    // A provider may have accepted the email even if its response was interrupted.
+    // Any error after claim is held for human reconciliation, not automatic retry.
+    if(logId)await q("UPDATE crm_email_messages SET status=CASE WHEN status='accepted' THEN status ELSE 'unknown' END WHERE id=$1",[logId]).catch(()=>{});
+    await finish(m,'review','Delivery requires reconciliation',null,logId||null).catch(()=>{});
+    console.error('Bubbles delivery requires reconciliation',e.code||e.name);
+   }
+  }
+ }finally{running=false;}
+}
+const validToken=/^[a-f0-9]{48}$/;
+bubblesRouter.get('/unsubscribe/:token',(req,res)=>{
+ res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+ if(!validToken.test(req.params.token))return res.sendStatus(404);
+ res.type('html').send('<!doctype html><html lang="en"><meta charset="utf-8"><title>HTFO email preferences</title><h1>Stop Bubbles email follow-ups?</h1><form method="post"><button type="submit">Unsubscribe</button></form></html>');
+});
+bubblesRouter.post('/unsubscribe/:token',async(req,res)=>{
+ res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+ if(!validToken.test(req.params.token))return res.sendStatus(404);
+ try{
+  await ensureBubblesSchema();
+  const found=await transaction(async query=>{
+   const r=await query("SELECT email FROM crm_bubbles_enrollments WHERE unsubscribe_token=$1",[req.params.token]);
+   if(!r.rowCount)return false;
+   const address=r.rows[0].email;
+   await query("INSERT INTO crm_bubbles_optouts(email) VALUES($1) ON CONFLICT DO NOTHING",[address]);
+   await query("UPDATE crm_bubbles_enrollments SET status='stopped',updated_at=NOW() WHERE email=$1",[address]);
+   await query("UPDATE crm_email_messages SET unsubscribed_at=COALESCE(unsubscribed_at,NOW()) WHERE lower(trim(to_email))=$1",[address]);
+   return true;
+  });
+  if(!found)return res.sendStatus(404);
+  res.type('text').send('You are unsubscribed from HTFO Bubbles emails.');
+ }catch(e){res.status(503).type('text').send('Unable to process your request. Please reply to your email and ask us to unsubscribe you.');}
+});
