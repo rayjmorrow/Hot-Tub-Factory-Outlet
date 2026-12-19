@@ -9,7 +9,8 @@ const q=async(sql,params=[])=>{
 const transaction=async fn=>db.transaction(async tx=>fn(async(sql,args=[])=>{
  const r=await tx.query(sql,args);return {...r,rowCount:r.rows?.length||r.affectedRows||0};
 }));
-const sends=[];let fail=false;
+const sends=[];const sms=[];let fail=false;
+mock.module('./crm-routes.js',{namedExports:{ensureSmsTable:async()=>{},sendTwilioSms:async(to,body)=>{sms.push({to,body});return {sid:'sms-'+sms.length,status:'queued',from:'+15555550101'}}}});
 function failNext(){fail=true;}
 mock.module('./service-db.js',{namedExports:{q,transaction}});
 mock.module('./crm-gmail-contract-send.js',{namedExports:{sendCrmEmailWithGmail:async message=>{
@@ -18,10 +19,11 @@ mock.module('./crm-gmail-contract-send.js',{namedExports:{sendCrmEmailWithGmail:
 }}});
 const {runBubblesNurture,enrollBubblesLead,ensureBubblesSchema}=await import('./crm-bubbles-nurture.js');
 const schema=`
-CREATE TABLE crm_website_leads(submission_id TEXT PRIMARY KEY,first_name TEXT,last_name TEXT,email TEXT,phone TEXT,source TEXT DEFAULT 'Hot Tub',tags JSONB,pipeline_stage TEXT DEFAULT 'New Lead',lifecycle_stage TEXT DEFAULT 'Prospect',deleted_at TIMESTAMPTZ,received_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE crm_website_leads(submission_id TEXT PRIMARY KEY,first_name TEXT,last_name TEXT,email TEXT,phone TEXT,source TEXT DEFAULT 'Hot Tub',tags JSONB,payload JSONB DEFAULT '{}',note TEXT,ghl_contact_status TEXT,ghl_opportunity_status TEXT,pipeline_stage TEXT DEFAULT 'New Lead',lifecycle_stage TEXT DEFAULT 'Prospect',deleted_at TIMESTAMPTZ,received_at TIMESTAMPTZ DEFAULT NOW(),assigned_to TEXT,has_opportunity BOOLEAN DEFAULT false,updated_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE crm_tasks(submission_id TEXT,title TEXT,due_at TIMESTAMPTZ,assigned_to TEXT,created_by TEXT);
 CREATE TABLE crm_email_messages(id BIGSERIAL PRIMARY KEY,submission_id TEXT,to_email TEXT,subject TEXT,body TEXT,created_by TEXT,direction TEXT,from_email TEXT,status TEXT,provider_id TEXT,gmail_thread_id TEXT,gmail_message_id_header TEXT,accepted_at TIMESTAMPTZ,last_event_at TIMESTAMPTZ,received_at TIMESTAMPTZ,unsubscribed_at TIMESTAMPTZ,complained_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW());
 CREATE TABLE crm_email_events(email TEXT,event_type TEXT);
-CREATE TABLE crm_sms_messages(from_number TEXT,direction TEXT,body TEXT,created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE crm_sms_messages(twilio_sid TEXT UNIQUE,from_number TEXT,to_number TEXT,direction TEXT,body TEXT,status TEXT,lead_submission_id TEXT,created_at TIMESTAMPTZ DEFAULT NOW());
 `;
 test('database scheduler deduplication, delivery logging, suppressions, and uncertain send hold',async()=>{
  Object.assign(process.env,{CRM_BUBBLES_MODE:'test',CRM_BUBBLES_TEST_EMAILS:'one@example.com,two@example.com,three@example.com,four@example.com',CRM_BUBBLES_FROM_EMAIL:'steve@example.com',CRM_BUBBLES_POSTAL_ADDRESS:'Test postal address'});
@@ -68,5 +70,23 @@ test('database scheduler deduplication, delivery logging, suppressions, and unce
  assert.equal((await q("SELECT count(*)::int n FROM crm_bubbles_deliveries WHERE submission_id='l4' AND step=0 AND status='sent'")).rows[0].n,1);
  await runBubblesNurture();assert.equal(sends.length,13);
  process.env.CRM_BUBBLES_MODE='paused';await runBubblesNurture();assert.equal(sends.length,13);
+ Object.assign(process.env,{CRM_BUBBLES_MODE:'test',CRM_BUBBLES_TEST_EMAILS:'internal@example.com',CRM_BUBBLES_TEST_RUN_ID:'htfo-test-local',CRM_BUBBLES_TEST_PHONE:'5555550102'});
+ await runBubblesNurture();
+ assert.equal(sends.length,15);
+ assert.equal(sends[13].to,'internal@example.com');
+ assert.equal(sends[14].to,'internal@example.com');
+ assert.equal((await q("SELECT status FROM crm_bubbles_enrollments WHERE submission_id='htfo-test-local'")).rows[0].status,'completed');
+ await runBubblesNurture();assert.equal(sends.length,15);
+ assert.equal(sms.length,1);assert.equal(sms[0].to,'+15555550102');assert.match(sms[0].body,/Reply STOP/);
+ Object.assign(process.env,{CRM_BUBBLES_MODE:'enabled',CRM_BUBBLES_GHL_DISABLED:'true',CRM_BUBBLES_CUTOVER_AT:'2020-01-01',CRM_BUBBLES_STAFF_EMAILS:'staff1@example.com,staff2@example.com',CRM_BUBBLES_STAFF_PHONES:'+15555550103'});
+ const lead5=await newLead('l5','five@example.com',true);
+ await q("UPDATE crm_website_leads SET phone='+15555550104' WHERE submission_id='l5'");
+ const live={...lead5,phone:'+15555550104',payload:{smsConsent:true}};
+ await enrollBubblesLead(live);await enrollBubblesLead(live);
+ await runBubblesNurture();await runBubblesNurture();
+ assert.equal(sms.length,3);assert.equal(sms.filter(x=>x.to==='+15555550104').length,1);
+ assert.equal((await q("SELECT count(*)::int n FROM crm_bubbles_staff_alerts WHERE status='accepted'")).rows[0].n,3);
+ assert.equal((await q("SELECT count(*)::int n FROM crm_tasks WHERE submission_id='l5'")).rows[0].n,1);
+ assert.equal((await q("SELECT assigned_to FROM crm_website_leads WHERE submission_id='l5'")).rows[0].assigned_to,'Steve Wiseman');
  await db.close();
 });
