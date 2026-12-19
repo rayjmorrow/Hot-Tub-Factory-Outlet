@@ -95,7 +95,7 @@ export async function syncTwilioMessages(days=14,limit=1000){
   return{seen,inserted,days};
 }
 
-async function sendTwilioSms(to,body){
+export async function sendTwilioSms(to,body){
   const sid=twilioSid(),token=twilioToken(),from=twilioNumber();
   if(!sid||!token||!from)throw new Error('Twilio is not fully configured');
   const form=new URLSearchParams({To:String(to),From:from,Body:String(body)});
