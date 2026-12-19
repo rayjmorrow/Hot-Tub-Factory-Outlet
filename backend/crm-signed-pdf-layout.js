@@ -61,7 +61,8 @@ export async function renderProfessionalSignedAgreement(d,id,sign){
   if(d.spa.manufacturer_add_ons)pair('Factory add-ons',d.spa.manufacturer_add_ons);
   band('Purchase details');
   charge('Spa MSRP / list price',d.msrp);
-  if(d.discount)charge('Negotiated sale discount',-d.discount);
+  if(d.manual_discount??d.discount)charge('Negotiated sale discount',-(d.manual_discount??d.discount));
+  if(d.promo_code){if(d.promo_discount)charge('Duck Bucks savings',-d.promo_discount);pair('Promo code',d.promo_code);}
   charge('Spa selling price',d.msrp-d.discount,true);
   if(d.items?.length)band('Accessories & options');
   for(const item of d.items||[])charge((item.quantity||1)+' × '+item.description,(item.quantity||1)*item.unit_price);

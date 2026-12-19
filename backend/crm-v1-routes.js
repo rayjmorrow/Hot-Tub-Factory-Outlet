@@ -479,8 +479,13 @@ function validateSalesDraft(input){
  const customer={};for(const k of ['first_name','last_name','email','phone','secondary_first_name','secondary_last_name','secondary_phone','street','city','state','zip'])customer[k]=text(input.customer?.[k]);
  const spa={};for(const k of ['brand','model','year','shell','cabinet','serial','manufacturer_add_ons'])spa[k]=text(input.spa?.[k]);
  spa.inventory_mode=input.spa?.inventory_mode==='in_stock'?'in_stock':'special_order';spa.inventory_unit_id=spa.inventory_mode==='in_stock'?(Number.isSafeInteger(Number(input.spa?.inventory_unit_id))?Number(input.spa.inventory_unit_id):0):0;
- const msrp=cents(input.msrp,'MSRP'),discount=cents(input.discount,'discount');
- if(discount>msrp)throw new Error('Spa discount cannot exceed MSRP');
+ const msrp=cents(input.msrp,'MSRP');
+ const promo_code=text(input.promo_code,80),promo_kind=input.promo_kind==='new_swim_spa'?'new_swim_spa':input.promo_kind==='not_eligible'?'not_eligible':'new_hot_tub';
+ const manual_discount=cents(input.manual_discount??input.discount,'discount');
+ if(manual_discount>msrp)throw new Error('Spa discount cannot exceed MSRP');
+ // Staff-authorized promo: no lookup, expiry, or one-time-code restriction. One per purchase.
+ const promo_discount=promo_code&&spa.brand&&!/innova/i.test(spa.brand)&&promo_kind!=='not_eligible'?Math.min(msrp-manual_discount,promo_kind==='new_swim_spa'||msrp>=1000000?100000:50000):0;
+ const discount=manual_discount+promo_discount;
  const packageCount=Array.isArray(input.items)?['Deluxe Locking Cover','Standard Delivery','Frog @Ease Start Up Package'].filter(name=>input.items.some(x=>x?.description===name+' (included)'&&x.unit_price===0&&x.quantity===1&&x.taxable===false)).length:0;
  if(!Array.isArray(input.items)||input.items.length>40+packageCount)throw new Error('Use no more than 40 accessory lines');
  const items=input.items.map(x=>{const quantity=Number(x.quantity);if(!Number.isInteger(quantity)||quantity<1||quantity>100)throw new Error('Accessory quantity must be 1–100');return {description:text(x.description),quantity,unit_price:cents(x.unit_price,'accessory price'),taxable:x.taxable!==false}});
@@ -493,7 +498,7 @@ function validateSalesDraft(input){
  // Received bank funds count as payments; only unfunded financing can cover the remaining balance.
  const funded=payments.filter(x=>x.method==='Bank funding received').reduce((n,x)=>n+x.amount,0),financeOutstanding=Math.max(0,finance.amount-funded);
  const paymentRequirementMet=total>0&&(paid>=total||(finance.complete&&finance.bank&&financeOutstanding>=balance));
- return {customer,spa,msrp,discount,items,tax_rate:rate,payments,finance,submission_id:text(input.submission_id,150),salesperson:text(input.salesperson),location:text(input.location),sales_department:['monroeville_sales','wexford_sales','online_sales'].includes(input.sales_department)?input.sales_department:'unassigned',contract_date:text(input.contract_date,10),notes:text(input.notes,4000),totals:{subtotal,tax,total,paid,balance,overpayment:Math.max(0,paid-total),finance_outstanding:financeOutstanding,payment_requirement_met:Boolean(paymentRequirementMet)},status:'draft',terms_version:null};
+ return {customer,spa,msrp,discount,manual_discount,promo_code,promo_kind,promo_discount,items,tax_rate:rate,payments,finance,submission_id:text(input.submission_id,150),salesperson:text(input.salesperson),location:text(input.location),sales_department:['monroeville_sales','wexford_sales','online_sales'].includes(input.sales_department)?input.sales_department:'unassigned',contract_date:text(input.contract_date,10),notes:text(input.notes,4000),totals:{subtotal,tax,total,paid,balance,overpayment:Math.max(0,paid-total),finance_outstanding:financeOutstanding,payment_requirement_met:Boolean(paymentRequirementMet)},status:'draft',terms_version:null};
 }
 const salesAdmin=req=>['admin','owner'].includes(String(req.user?.role||'').toLowerCase());
 async function salesIdentity(req,res,next){try{const row=(await q('SELECT id,username,display_name,role FROM service_users WHERE id=$1 AND active=true',[req.user.sub])).rows[0];if(!row)return res.status(401).json({error:'Active staff login required'});if(!['admin','owner','manager','service_manager','sales'].includes(row.role))return res.status(403).json({error:'Sales access required'});req.user={...req.user,sub:row.id,username:row.username,name:row.display_name,role:row.role};next()}catch(e){res.status(500).json({error:'Unable to verify staff access'})}}
@@ -879,7 +884,7 @@ router.get('/crm/v1/admin/sales-drafts/archived',...guard,salesIdentity,async(re
 
 router.get('/crm/v1/sales-drafts',...guard,salesIdentity,async(req,res)=>{try{await ensureSalesDrafts();await ensureExecutedContracts();res.json((await q('SELECT d.*, e.invoice_number, (e.draft_id IS NOT NULL) AS executed FROM crm_sales_drafts d LEFT JOIN crm_sales_executed_contracts e ON e.draft_id=d.id WHERE d.archived_at IS NULL ORDER BY d.updated_at DESC LIMIT 200')).rows)}catch(e){res.status(500).json({error:e.message})}});
 router.post('/crm/v1/sales-drafts',...guard,salesIdentity,async(req,res)=>{try{const document=validateSalesDraft(req.body);document.salesperson=req.user.name||req.user.username;await ensureSalesDrafts();const who=String(req.user.name||req.user.username);res.status(201).json((await q('INSERT INTO crm_sales_drafts(document,created_by,updated_by,owner_user_id) VALUES($1::jsonb,$2,$2,$3) RETURNING *',[JSON.stringify(document),who,req.user.sub])).rows[0])}catch(e){res.status(400).json({error:e.message})}});
-router.put('/crm/v1/sales-drafts/:id',...guard,salesIdentity,async(req,res)=>{try{const document=validateSalesDraft(req.body);const version=Number(req.body.version);if(!Number.isInteger(version)||version<1)return res.status(400).json({error:'Draft version is required'});await ensureSalesDrafts();const existing=(await q('SELECT owner_user_id,document FROM crm_sales_drafts WHERE id=$1',[req.params.id])).rows[0];if(!existing||(!salesAdmin(req)&&String(existing.owner_user_id)!==String(req.user.sub)))return res.status(404).json({error:'Agreement not found'});await ensureExecutedContracts();if((await q('SELECT 1 FROM crm_sales_executed_contracts WHERE draft_id=$1',[req.params.id])).rowCount)return res.status(409).json({error:'Signed agreement is locked; use a customer-authorized change order'});document.salesperson=existing.document.salesperson||'';const who=String(req.user.name||req.user.username);const params=[JSON.stringify(document),who,req.params.id,version];let access='';if(!salesAdmin(req)){params.push(req.user.sub);access=' AND owner_user_id=$5'}const row=(await q('UPDATE crm_sales_drafts SET document=$1::jsonb,version=version+1,updated_by=$2,updated_at=NOW() WHERE id=$3 AND version=$4'+access+' RETURNING *',params)).rows[0];if(!row)return res.status(409).json({error:'This draft changed or no longer exists. Reopen it from the log before saving.'});res.json(row)}catch(e){res.status(400).json({error:e.message})}});
+router.put('/crm/v1/sales-drafts/:id',...guard,salesIdentity,async(req,res)=>{try{const document=validateSalesDraft(req.body);const version=Number(req.body.version);if(!Number.isInteger(version)||version<1)return res.status(400).json({error:'Draft version is required'});await ensureSalesDrafts();const existing=(await q('SELECT owner_user_id,document FROM crm_sales_drafts WHERE id=$1',[req.params.id])).rows[0];if(!existing||(!salesAdmin(req)&&String(existing.owner_user_id)!==String(req.user.sub)))return res.status(404).json({error:'Agreement not found'});await ensureExecutedContracts();if((await q('SELECT 1 FROM crm_sales_executed_contracts WHERE draft_id=$1',[req.params.id])).rowCount)return res.status(409).json({error:'Signed agreement is locked; use a customer-authorized change order'});if(existing.document.promo_code&&req.body.promo_code===undefined)return res.status(409).json({error:'Refresh the CRM before changing an agreement with a promo code.'});document.salesperson=existing.document.salesperson||'';const who=String(req.user.name||req.user.username);const params=[JSON.stringify(document),who,req.params.id,version];let access='';if(!salesAdmin(req)){params.push(req.user.sub);access=' AND owner_user_id=$5'}const row=(await q('UPDATE crm_sales_drafts SET document=$1::jsonb,version=version+1,updated_by=$2,updated_at=NOW() WHERE id=$3 AND version=$4'+access+' RETURNING *',params)).rows[0];if(!row)return res.status(409).json({error:'This draft changed or no longer exists. Reopen it from the log before saving.'});res.json(row)}catch(e){res.status(400).json({error:e.message})}});
 
 // Customer-authorized revisions. Snapshots are retained; commission ownership is never reassigned.
 let changeSchemaPromise;
@@ -895,12 +900,13 @@ const changeConsent='I have reviewed the original and updated agreement details,
 const changeHash=value=>createHash('sha256').update(String(value)).digest('hex');
 const customerReviewUrl=raw=>'https://htfo-service-operations.onrender.com/api/service/crm/v1/change-orders/customer#'+raw;
 function changedSalesDocument(original,input){
- const proposed=validateSalesDraft({...original,spa:input.spa,msrp:input.msrp,discount:input.discount,items:input.items,tax_rate:input.tax_rate,notes:input.notes});
+ if(original.promo_code&&input.promo_code===undefined)throw Error('Refresh the CRM before changing an agreement with a promo code.');
+ const proposed=validateSalesDraft({...original,spa:input.spa,msrp:input.msrp,discount:input.discount,manual_discount:input.manual_discount??input.discount,promo_code:input.promo_code??original.promo_code,promo_kind:input.promo_kind??original.promo_kind,items:input.items,tax_rate:input.tax_rate,notes:input.notes});
  // Contacts, payments, financing, salesperson and original terms cannot be changed through a change order.
  proposed.customer=original.customer;proposed.payments=original.payments;proposed.finance=original.finance;proposed.salesperson=original.salesperson;
  proposed.status=original.status;proposed.terms_version=original.terms_version;return proposed;
 }
-const changeFields=['spa','msrp','discount','items','tax_rate','notes'];
+const changeFields=['spa','msrp','discount','manual_discount','promo_code','promo_kind','promo_discount','items','tax_rate','notes'];
 const stableChangeJSON=v=>JSON.stringify(v,(_k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.entries(x).sort(([a],[b])=>a.localeCompare(b))):x);
 const commercialChanged=(a,b)=>{const left=validateSalesDraft(a),right=validateSalesDraft(b);return changeFields.some(k=>stableChangeJSON(left[k])!==stableChangeJSON(right[k]))};
 function agreementCopy(d){const money=n=>'$'+(Number(n||0)/100).toFixed(2);return[
@@ -911,7 +917,7 @@ function agreementCopy(d){const money=n=>'$'+(Number(n||0)/100).toFixed(2);retur
  'Phone: '+(d.customer?.phone||''),'Email: '+(d.customer?.email||''),
  'Original salesperson: '+(d.salesperson||''),'Contract date: '+(d.contract_date||''),
  ...Object.entries(d.spa||{}).map(([k,v])=>k.replaceAll('_',' ')+': '+(v||'')),
- 'Spa MSRP: '+money(d.msrp),'Manual discount: '+money(d.discount),
+ 'Spa MSRP: '+money(d.msrp),'Manual discount: '+money(d.manual_discount??d.discount),...(d.promo_code?['Promo code: '+d.promo_code,'Duck Bucks savings: '+money(d.promo_discount)]:[]),
  ...(d.items||[]).map(x=>x.quantity+' × '+x.description+' @ '+money(x.unit_price)+' = '+money(x.quantity*x.unit_price)),
  'Subtotal: '+money(d.totals?.subtotal),'Tax ('+(d.tax_rate/100)+'%): '+money(d.totals?.tax),'Total: '+money(d.totals?.total),
  'Payments recorded: '+money(d.totals?.paid),'Balance: '+money(d.totals?.balance),

@@ -4,7 +4,7 @@ import { q, transaction } from './service-db.js';
 import { sendCrmEmailWithGmail } from './crm-gmail-contract-send.js';
 import { BUBBLES_STEPS, dueAt, renderBubblesStep } from './crm-bubbles-templates.js';
 
-import { duckBucksMessage } from './crm-duck-bucks.js';
+import { duckBucksMessage, voucherPrintPage } from './crm-duck-bucks.js';
 import { emailOf, settings, enrollmentAllowed, shouldStop } from './crm-bubbles-policy.js';
 const token = () => randomBytes(24).toString('hex');
 export const bubblesRouter = express.Router();
@@ -111,7 +111,7 @@ export async function runBubblesNurture(){
    try{
     const reason=await stopReason(m,cfg);
     if(reason){await finish(m,'suppressed',reason);continue;}
-    const item=m.next_step===0?duckBucksMessage({firstName:m.first_name,lastName:m.last_name,source:m.source,issuedAt:m.started_at}):renderBubblesStep(m.next_step,m.first_name,{duckBucksEligible:Array.isArray(m.tags)&&m.tags.includes('duck-bucks-lead')});
+    const item=m.next_step===0?duckBucksMessage({firstName:m.first_name,lastName:m.last_name,source:m.source,issuedAt:m.started_at,submissionId:m.submission_id,origin:cfg.origin}):renderBubblesStep(m.next_step,m.first_name,{duckBucksEligible:Array.isArray(m.tags)&&m.tags.includes('duck-bucks-lead')});
     const body=item.body+'\n\n'+cfg.postal+'\nUnsubscribe: '+cfg.origin+'/bubbles/unsubscribe/'+m.unsubscribe_token;
     const log=await q(`INSERT INTO crm_email_messages(submission_id,to_email,subject,body,created_by,direction,from_email,status)
      VALUES($1,$2,$3,$4,'Bubbles automation','outbound',$5,'sending') RETURNING id`,[m.submission_id,m.email,item.subject,body,cfg.sender]);
@@ -137,6 +137,11 @@ export async function runBubblesNurture(){
   }
  }finally{running=false;}
 }
+bubblesRouter.get('/voucher',(req,res)=>{
+ const nonce=randomBytes(16).toString('hex');
+ res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; img-src https://hot-tub-factory-outlet.onrender.com; style-src 'unsafe-inline'; script-src 'nonce-"+nonce+"'; frame-ancestors 'none'; base-uri 'none'"});
+ try{res.type('html').send(voucherPrintPage(req.query,nonce))}catch(e){res.status(400).type('text').send('Invalid voucher link. Contact Hot Tub Factory Outlet for help.')}
+});
 const validToken=/^[a-f0-9]{48}$/;
 bubblesRouter.get('/unsubscribe/:token',(req,res)=>{
  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
