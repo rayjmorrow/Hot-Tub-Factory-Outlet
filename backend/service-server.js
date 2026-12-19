@@ -48,6 +48,7 @@ import crmEmailInboundRoutes from './crm-email-inbound-routes.js';
 import { engagementRouter } from './crm-gmail-engagement.js';
 import { deliverySyncMode,syncGoogleCampaignDelivery } from './crm-google-delivery.js';
 import { runEmailCampaigns } from './crm-email-campaigns.js';
+import { bubblesRouter, runBubblesNurture, ensureBubblesSchema } from './crm-bubbles-nurture.js';
 import {syncGmailReplies} from './crm-gmail-sync.js';
 import crmEmailTrackingRoutes,{ensureEmailTrackingSchema,ensureBrevoEmailTrackingWebhook} from './crm-email-tracking-routes.js';
 import serviceMessagingRoutes,{syncServiceTwilioMessages} from './service-messaging-routes.js';
@@ -154,6 +155,7 @@ app.use('/api/service',crmSchedulingRoutes);
 app.use('/api/service',crmEmailInboundRoutes);
 app.use('/api/service',crmEmailTrackingRoutes);
 app.use('/email-engagement',engagementRouter);
+app.use('/bubbles',bubblesRouter);
 app.use('/api/service',serviceMessagingRoutes);
 app.use('/api/service',serviceEmailRoutes);
 app.use('/api/service',serviceBillingRoutes);
@@ -208,6 +210,7 @@ try{
   startVoicemail();
   verify().then(ok=>console.log('CRM sales voice route configured:',ok)).catch(()=>console.warn('CRM sales voice route check unavailable'));
   await ensureEmailTrackingSchema();
+  await ensureBubblesSchema();
   await ensureBootstrapAdmin();
   await ensureInventoryOperations().then(()=>console.log('HTFO inventory schema checked')).catch(e=>console.error('HTFO inventory schema needs attention:',e));
   await q("UPDATE service_users SET role='technician' WHERE active=true AND (lower(username)='bill' OR lower(display_name)='bill' OR lower(display_name) LIKE 'bill %')");
@@ -238,6 +241,7 @@ try{
   setInterval(()=>runFulfillmentAutomation().catch(e=>console.error('Fulfillment automation error:',e)),60*60*1000).unref();
   setInterval(refreshCampaignDelivery,10*60*1000).unref();
   setInterval(()=>runEmailCampaigns().catch(e=>console.error('Gmail campaign worker error:',e)),5000).unref();
+  setInterval(()=>runBubblesNurture().catch(e=>console.error('Bubbles worker error:',e.code||e.name)),15000).unref();
   setInterval(()=>runCrmScheduledMessages().catch(e=>console.error('CRM scheduled-message error:',e)),60*1000).unref();
   setInterval(()=>syncGmailReplies(Number(process.env.GMAIL_SYNC_DAYS||30),150).then(r=>{if(r.saved_sales||r.saved_service||r.errors?.length)console.log('Gmail reply sync:',r)}).catch(e=>console.error('Gmail reply sync error:',e)),2*60*1000).unref();
 }catch(err){
