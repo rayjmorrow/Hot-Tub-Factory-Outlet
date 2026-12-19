@@ -194,7 +194,7 @@ router.post('/fulfillment/website-lead',async(req,res)=>{
     RETURNING submission_id,first_name,last_name,email,phone,source,lifecycle_stage,pipeline_stage,ghl_contact_status,ghl_opportunity_status,received_at`,[
       submissionId,firstName,clean(b.last_name),email,phone,clean(b.source)||'HTFO Website',JSON.stringify(tags),clean(b.note),JSON.stringify(payload),receivedAt.toISOString()
     ])).rows[0];
-  await enrollBubblesLead({...row,tags}).catch(e=>console.error('Bubbles enrollment failed',submissionId,e.code||e.name));
+  await enrollBubblesLead({...row,tags,payload}).catch(e=>console.error('Bubbles enrollment failed',submissionId,e.code||e.name));
   console.log('CRM_WEBSITE_LEAD_SAVED',JSON.stringify({submissionId,source:row.source}));
   res.status(201).json({ok:true,...row});
 });
