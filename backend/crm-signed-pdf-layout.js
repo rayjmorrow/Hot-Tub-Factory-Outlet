@@ -48,8 +48,10 @@ export async function renderProfessionalSignedAgreement(d,id,sign){
   const pair=(a,av,b,bv)=>rows.push({a,av:av||'—',b,bv:bv||'—'});
   const charge=(a,c,bold=false)=>rows.push({a,amount:USD(c),bold});
   band('Customer & sale');
-  pair('Customer',sign.customer_name,'Salesperson',sign.salesperson_name);
-  pair('Email',d.customer.email,'Phone',d.customer.phone);
+  pair('Buyer 1',[d.customer.first_name,d.customer.last_name].filter(Boolean).join(' ')||sign.customer_name,'Salesperson',sign.salesperson_name);
+  pair('Email',d.customer.email,'Buyer 1 phone',d.customer.phone);
+  const buyer2=[d.customer.secondary_first_name,d.customer.secondary_last_name].filter(Boolean).join(' ');
+  if(buyer2||d.customer.secondary_phone)pair('Buyer 2',buyer2,buyer2?'Buyer 2 phone':'Other phone',d.customer.secondary_phone);
   pair('Address',[d.customer.street,d.customer.city,d.customer.state,d.customer.zip].filter(Boolean).join(', '));
   pair('Store / event',d.location,'Agreement date',d.contract_date);
   band('Spa configuration');
