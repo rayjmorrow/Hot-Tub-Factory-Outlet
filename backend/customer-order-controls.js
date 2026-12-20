@@ -187,7 +187,9 @@ router.patch('/orders/:orderId/items/:itemId',auth,async(req,res)=>{
   const order=await recalcOrder(req.params.orderId);await logChange({customerId:item.customer_id,orderId:req.params.orderId,action:'item_updated',description:`Updated ${description}; price ${isFullOps(req)?'manager-controlled':'unchanged'}${item.recurring_order_item_id&&b.update_recurring===true?' and future auto-ship updated':''}`,actor:req.user?.name||req.user?.username});res.json({item:updated,order});
 });
 
-router.post('/orders/:id/delivery-exception',auth,fullOps,async(req,res)=>{
+router.post('/orders/:id/delivery-exception',auth,async(req,res)=>{
+  const employee=(await q('SELECT username,role FROM service_users WHERE id=$1 AND active',[req.user.sub])).rows[0];
+  if(!employee||!(['owner','admin','manager','service_manager'].includes(employee.role)||/^(rick|ray)(@hottubfactoryoutlet\.com)?$/i.test(employee.username)))return res.status(403).json({error:'Management approval required'});
   const order=(await q('SELECT * FROM service_customer_orders WHERE id=$1',[req.params.id])).rows[0];
   if(!order)return res.status(404).json({error:'Order not found'});
   const authorized=req.body?.authorized!==false;

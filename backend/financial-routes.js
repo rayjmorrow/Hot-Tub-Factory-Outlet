@@ -141,53 +141,8 @@ router.get('/warranty-summary',auth,async(req,res)=>{
   res.json(r.rows[0]);
 });
 
-router.post('/orders/:id/payment-link',auth,async(req,res)=>{
-  const order=(await q(`SELECT o.*,c.first_name,c.last_name,c.email,c.phone
-    FROM service_customer_orders o JOIN service_customers c ON c.id=o.customer_id
-    WHERE o.id=$1`,[req.params.id])).rows[0];
-  if(!order)return res.status(404).json({error:'Order not found'});
-  const balance=Math.max(0,money(num(order.total_amount)-num(order.amount_paid)));
-  if(balance<=0)return res.status(400).json({error:'This order is already paid in full'});
-  const token=jwt.sign({type:'order_balance_payment',order_id:order.id,customer_id:order.customer_id},secret(),{expiresIn:'7d'});
-  const base=process.env.SERVICE_ORDER_PAYMENT_URL||'https://htfo-service-operations.onrender.com/order-payment.html';
-  const url=`${base}${base.includes('?')?'&':'?'}t=${encodeURIComponent(token)}`;
-  res.json({url,balance,order_number:order.order_number,customer_name:[order.first_name,order.last_name].filter(Boolean).join(' '),email:order.email,phone:order.phone,expires_in_days:7});
-});
-
-router.post('/public/order-payment/session',async(req,res)=>{
-  try{
-    const decoded=jwt.verify(String(req.body?.token||''),secret());
-    if(decoded?.type!=='order_balance_payment')return res.status(400).json({error:'Invalid payment link'});
-    const order=(await q(`SELECT o.*,c.first_name,c.last_name,c.email,c.street,c.city,c.state,c.zip
-      FROM service_customer_orders o JOIN service_customers c ON c.id=o.customer_id
-      WHERE o.id=$1 AND o.customer_id=$2`,[decoded.order_id,decoded.customer_id])).rows[0];
-    if(!order)return res.status(404).json({error:'Order not found'});
-    const balance=Math.max(0,money(num(order.total_amount)-num(order.amount_paid)));
-    if(balance<=0)return res.json({paid:true,order_number:order.order_number,balance:0});
-    const returnUrl=(process.env.SERVICE_ORDER_PAYMENT_URL||'https://htfo-service-operations.onrender.com/order-payment.html')+'?complete=1';
-    const request={getHostedPaymentPageRequest:{merchantAuthentication:merchantAuth(),transactionRequest:{transactionType:'authCaptureTransaction',amount:balance,order:{invoiceNumber:String(order.order_number||order.id).slice(0,20),description:`HTFO spa balance ${order.order_number||order.id}`},customer:{email:order.email||undefined},billTo:{firstName:order.first_name||'',lastName:order.last_name||'',address:order.street||'',city:order.city||'',state:order.state||'',zip:order.zip||'',country:'US'}},hostedPaymentSettings:{setting:[{settingName:'hostedPaymentReturnOptions',settingValue:JSON.stringify({showReceipt:true,url:returnUrl,urlText:'Return to Hot Tub Factory Outlet',cancelUrl:returnUrl,cancelUrlText:'Cancel'})},{settingName:'hostedPaymentCustomerOptions',settingValue:JSON.stringify({showEmail:true,requiredEmail:false})},{settingName:'hostedPaymentPaymentOptions',settingValue:JSON.stringify({cardCodeRequired:true,showCreditCard:true,showBankAccount:false})}]}}};
-    const j=await anet(request);
-    if(!j.token)throw new Error('Authorize.Net did not return a payment token');
-    res.json({paid:false,token:j.token,form_url:authForm(),balance,order_number:order.order_number});
-  }catch(e){res.status(400).json({error:e.message==='jwt expired'?'This payment link has expired':e.message})}
-});
-
-router.post('/orders/:id/payment-record',auth,manager,async(req,res)=>{
-  const order=(await q('SELECT * FROM service_customer_orders WHERE id=$1',[req.params.id])).rows[0];
-  if(!order)return res.status(404).json({error:'Order not found'});
-  const amount=money(req.body?.amount);
-  if(amount<=0)return res.status(400).json({error:'Payment amount must be greater than zero'});
-  const balance=Math.max(0,money(num(order.total_amount)-num(order.amount_paid)));
-  if(amount>balance+0.001)return res.status(400).json({error:'Payment exceeds remaining balance'});
-  const updated=(await q(`UPDATE service_customer_orders
-    SET amount_paid=least(total_amount,amount_paid+$2),
-        status=CASE WHEN amount_paid+$2>=total_amount THEN 'paid' ELSE status END,
-        updated_at=NOW()
-    WHERE id=$1 RETURNING *,total_amount-amount_paid balance`,[order.id,amount])).rows[0];
-  await q(`INSERT INTO service_order_change_log(customer_id,order_id,action,description,actor)
-    VALUES($1,$2,'payment_recorded',$3,$4)`,[order.customer_id,order.id,`Recorded payment ${amount.toFixed(2)}; balance ${Number(updated.balance||0).toFixed(2)}`,req.user?.name||req.user?.username||'Manager']);
-  res.json(updated);
-});
+// Pre-migration bearer links cannot be bound to a specific amount or attempt.
+router.post('/public/order-payment/session',(_req,res)=>res.status(410).json({error:'Please request a new secure payment link from HTFO.'}));
 
 function verifyAuthorizeWebhook(req){
   const key=String(process.env.AUTHORIZENET_SIGNATURE_KEY||'').trim();
@@ -236,23 +191,20 @@ router.post('/public/authorize-order-webhook',(req,res)=>{
       if(String(t.responseCode||'')!=='1')return;
       const orderNumber=String(t.order?.invoiceNumber||'').trim();
       if(!orderNumber)return;
-      const order=(await q('SELECT * FROM service_customer_orders WHERE order_number=$1',[orderNumber])).rows[0];
-      if(!order)return;
-      const existing=await q('SELECT id FROM service_order_card_payments WHERE authorize_transaction_id=$1',[transId]);
-      if(existing.rowCount)return;
-      const balance=Math.max(0,money(num(order.total_amount)-num(order.amount_paid)));
-      const amount=Math.min(balance,money(t.authAmount||t.settleAmount||0));
-      if(amount<=0)return;
-      await q(`INSERT INTO service_order_card_payments(order_id,authorize_transaction_id,amount,raw_event_type)
-        VALUES($1,$2,$3,$4)`,[order.id,transId,amount,eventType]);
-      const updated=(await q(`UPDATE service_customer_orders
-        SET amount_paid=least(total_amount,amount_paid+$2),
-            status=CASE WHEN amount_paid+$2>=total_amount THEN 'paid' ELSE status END,
-            updated_at=NOW()
-        WHERE id=$1 RETURNING *,total_amount-amount_paid balance`,[order.id,amount])).rows[0];
-      await q(`INSERT INTO service_order_change_log(customer_id,order_id,action,description,actor)
-        VALUES($1,$2,'card_payment_received',$3,'Authorize.Net')`,
-        [order.customer_id,order.id,`Card payment $${amount.toFixed(2)} received; balance $${Number(updated.balance||0).toFixed(2)}`]);
+      if(!['capturedPendingSettlement','settledSuccessfully'].includes(t.transactionStatus)||String(t.transId)!==transId||/^SA[0-9a-f]{18}$/.test(orderNumber))return;
+      await transaction(async run=>{
+       const orders=(await run('SELECT * FROM service_customer_orders WHERE order_number=$1 FOR UPDATE',[orderNumber])).rows;
+       if(orders.length!==1)return;
+       const order=orders[0],amount=money(t.settleAmount||t.authAmount);
+       if(!(amount>0)||amount>money(order.total_amount-order.amount_paid))return;
+       const inserted=await run(`INSERT INTO service_order_card_payments(order_id,authorize_transaction_id,amount,raw_event_type)
+         VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id`,[order.id,transId,amount,eventType]);
+       if(!inserted.rowCount)return;
+       await run(`UPDATE service_customer_orders SET amount_paid=amount_paid+$2,
+        status=CASE WHEN amount_paid+$2=total_amount AND status NOT IN ('delivered','shipped') THEN 'paid' ELSE status END,updated_at=now() WHERE id=$1`,[order.id,amount]);
+       await run(`INSERT INTO service_order_change_log(customer_id,order_id,action,description,actor)
+        VALUES($1,$2,'card_payment_received',$3,'Authorize.Net')`,[order.customer_id,order.id,'Card payment '+transId+' '+amount.toFixed(2)]);
+      });
     }catch(e){
       console.error('Authorize.Net webhook reconciliation failed:',e?.message||e);
     }

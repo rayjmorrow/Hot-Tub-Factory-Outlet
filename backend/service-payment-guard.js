@@ -16,7 +16,10 @@ export async function initServicePaymentGuard(){
           RAISE EXCEPTION 'Delivery must be scheduled from a customer sales order';
         END IF;
 
-        SELECT total_amount,amount_paid,delivery_exception_authorized
+        IF EXISTS (SELECT 1 FROM sales_paper_review WHERE order_id=NEW.customer_order_id AND delivered) THEN
+          RAISE EXCEPTION 'This paper sale was already delivered';
+        END IF;
+        SELECT total_amount,amount_paid,delivery_exception_authorized OR sales_finance_eligible(id,total_amount-amount_paid)
           INTO order_total,order_paid,exception_ok
           FROM service_customer_orders
           WHERE id=NEW.customer_order_id AND customer_id=NEW.customer_id;
@@ -27,7 +30,7 @@ export async function initServicePaymentGuard(){
 
         IF COALESCE(order_paid,0) + 0.005 < COALESCE(order_total,0)
            AND COALESCE(exception_ok,false)=false THEN
-          RAISE EXCEPTION 'Spa must be paid in full before delivery can be scheduled unless Rick or Ray authorizes an exception';
+          RAISE EXCEPTION 'Spa must be paid in full or have qualifying financing before delivery can be scheduled unless Rick or Ray authorizes an exception';
         END IF;
       END IF;
       RETURN NEW;

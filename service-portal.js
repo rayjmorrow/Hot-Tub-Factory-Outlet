@@ -81,25 +81,10 @@ async function spaBalancePanel(host,query){
     finally{btn.disabled=false}
    };
    box.append(view,' ',original);
-   if(d.due<100||d.covered)continue;
-   const status=document.createElement('p');status.setAttribute('role','status');
-   const controls=document.createElement('div');controls.className='row wrap';
-   for(const [channel,label,to] of [['sms','Text payment request',d.phone],['email','Email payment request',d.email]]){
-    if(!to)continue;
-    const btn=document.createElement('button');btn.type='button';btn.textContent=label;
-    btn.onclick=async()=>{
-     if(!valid()||!confirm('Request '+money(d.due/100)+' for '+d.name+' • invoice #'+(d.invoice_number||d.id)+' via '+to+'? This replaces any earlier unused link.'))return;
-     container.inert=true;status.textContent='Submitting request…';
-     try{
-      await api('/crm/v1/sales-drafts/'+d.id+'/payment-link',{method:'POST',body:JSON.stringify({operations:true,channel,destination:to,amount_cents:d.due,version:d.version})});
-      status.textContent='Request submitted to '+to+'. Refresh balance after payment before scheduling.';
-     }catch(e){status.textContent=e.message+' Verify the balance before retrying.'}
-     finally{container.inert=false}
-    };
-    controls.append(btn);
-   }
-   if(!controls.children.length)status.textContent='No saved email or mobile number. Check Sales CRM.';
-   box.append(controls,status);
+   const pay=document.createElement('button');pay.className='ht-pay';pay.type='button';pay.textContent='Make / Record Payment';
+   pay.onclick=()=>{if(valid())htPayment('d'+d.id,api,()=>{if(valid())spaBalancePanel(host,query)})};
+   box.append(' ',pay);
+
   }
  }catch(e){if(valid())container.textContent='Unable to verify spa balance. Check Sales CRM before scheduling.'}
 }

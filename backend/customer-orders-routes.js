@@ -114,7 +114,7 @@ router.get('/customers/:id/orders',auth,async(req,res)=>{
   const customer=(await q('SELECT id FROM service_customers WHERE id=$1',[id])).rows[0];
   if(!customer)return res.status(404).json({error:'Customer not found'});
   const [orders,subs,changes]=await Promise.all([
-    q(`SELECT * FROM service_customer_orders WHERE customer_id=$1 ORDER BY coalesce(scheduled_ship_date,created_at::date) DESC,id DESC`,[id]),
+    q(`SELECT *,EXISTS(SELECT 1 FROM sales_paper_review pr WHERE pr.order_id=service_customer_orders.id AND pr.delivered) AS already_delivered,sales_finance_eligible(id,total_amount-amount_paid) AS finance_eligible FROM service_customer_orders WHERE customer_id=$1 ORDER BY coalesce(scheduled_ship_date,created_at::date) DESC,id DESC`,[id]),
     q(`SELECT * FROM service_recurring_orders WHERE customer_id=$1 ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END,next_ship_date NULLS LAST,id DESC`,[id]),
     q(`SELECT * FROM service_order_change_log WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100`,[id])
   ]);
@@ -178,9 +178,11 @@ router.patch('/recurring-orders/:id',auth,async(req,res)=>{
 });
 
 router.patch('/orders/:id',auth,async(req,res)=>{
-  const current=(await q('SELECT * FROM service_customer_orders WHERE id=$1',[req.params.id])).rows[0];
+  const current=(await q('SELECT *,EXISTS(SELECT 1 FROM sales_paper_review pr WHERE pr.order_id=service_customer_orders.id AND pr.delivered) AS already_delivered,sales_finance_eligible(id,total_amount-amount_paid) AS finance_eligible FROM service_customer_orders WHERE id=$1',[req.params.id])).rows[0];
   if(!current)return res.status(404).json({error:'Order not found'});
   const b=req.body||{};
+  if(current.already_delivered)return res.status(409).json({error:'Already delivered'});
+  if(b.scheduled_ship_date&&String(b.scheduled_ship_date)!==String(current.scheduled_ship_date||'').slice(0,10)&&['delivery','spa_sale'].includes(current.order_type)&&!current.finance_eligible&&Number(current.amount_paid)<Number(current.total_amount)&&!current.delivery_exception_authorized)return res.status(409).json({error:'Payment or authorized delivery exception required'});
   const status=clean(b.status)||current.status;
   const r=(await q(`UPDATE service_customer_orders SET status=$2,scheduled_ship_date=$3,shipping_amount=$4,tax_amount=$5,notes=coalesce($6,notes),updated_at=NOW() WHERE id=$1 RETURNING *`,[req.params.id,status,b.scheduled_ship_date===undefined?current.scheduled_ship_date:(b.scheduled_ship_date||null),money(b.shipping_amount??current.shipping_amount),money(b.tax_amount??current.tax_amount),clean(b.notes)])).rows[0];
   const updated=await recalcOrder(r.id);

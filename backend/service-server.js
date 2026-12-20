@@ -30,7 +30,8 @@ import customerEditRoutes from './service-customer-edit-routes.js';
 import equipmentEditRoutes from './service-equipment-edit-routes.js';
 import workOrderDetailRoutes from './service-workorder-detail-routes.js';
 import {promoteLatestStagedCustomers} from './service-customer-promote.js';
-import {initServiceDb,q} from './service-db.js';
+import {initServiceDb,q,transaction} from './service-db.js';
+import {migrateSalesPayments} from './sales-payments-migrate.js';
 import {initServiceFinancials} from './service-financials.js';
 import {initServiceScheduling} from './service-scheduling.js';
 import {initServiceTenancy} from './service-tenancy.js';
@@ -164,7 +165,7 @@ app.use('/api/service',serviceWarrantyReconciliation);
 
 const portalAssets=new Set([
   'service-warranty-reconciliation-ui.js','service-portal.css','service-portal.js','mms-ui.js','htfo-retail-pos.js','htfo-retail-pos.css','htfo-inventory-admin.js','spa-configuration-shared.js','service-customer-click-fix.js','service-customer-profile-view.js','service-payment-ui.js','service-customer-value-ui.js','service-quickspa-ui.js',
-  'service-operations-ui.js','service-invoice-items-ui.js','customer-orders-ui.js','service-admin-ui.js','service-customer-import-ui.js','service-legacy-sales-ui.js','service-customer-edit-ui.js','service-workorder-detail-ui.js',
+  'service-operations-ui.js','service-invoice-items-ui.js','sales-payment-ui.js','customer-orders-ui.js','service-admin-ui.js','service-customer-import-ui.js','service-legacy-sales-ui.js','service-customer-edit-ui.js','service-workorder-detail-ui.js',
   'service-field.css','service-field.js','service-evidence-ui.js','service-field-manifest.webmanifest','order-payment.html','order-payment.js','fulfillment-ui.js','service-calendar-hotfix.js'
 ]);
 app.get('/retail-pos',(req,res)=>res.sendFile(path.join(portalRoot,'htfo-retail-pos.html')));
@@ -193,7 +194,6 @@ try{
   await initServiceScheduling();
   await initServiceTenancy();
   await initServicePaymentMethods();
-  await initServicePaymentGuard();
   await initServiceCustomerValue();
   await initServiceInvoiceItems();
   await initCustomerOrderControls();
@@ -206,6 +206,8 @@ try{
   await ensureServiceMessages();
   await initMms();
   await ensureCrmSchema();
+  await migrateSalesPayments(transaction);
+  await initServicePaymentGuard();
   await migrateVoicemail();
   startVoicemail();
   verify().then(ok=>console.log('CRM sales voice route configured:',ok)).catch(()=>console.warn('CRM sales voice route check unavailable'));
