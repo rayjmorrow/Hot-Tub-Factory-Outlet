@@ -1,6 +1,6 @@
 import express from 'express';
 import jwt from 'jsonwebtoken';
-import { q } from './service-db.js';
+import { q, transaction } from './service-db.js';
 import { mountServiceEvidence } from './service-evidence.js';
 
 const router=express.Router();
@@ -34,6 +34,27 @@ function clean(v){return v==null?null:String(v).trim()}
 function bool(v){return v===true||v===1||v==='1'||String(v).toLowerCase()==='true'}
 
 mountServiceEvidence(router,{auth,canManage,canAccessWorkOrder});
+
+// Append an attributed progress note without changing labor, charges, or job status.
+router.post('/field/work-orders/:id/notes',auth,async(req,res)=>{
+  const id=String(req.params.id);
+  const note=typeof req.body?.note==='string'?req.body.note.trim():'';
+  if(!/^\d{1,15}$/.test(id))return res.status(404).json({error:'Work order not found'});
+  if(!note||note.length>4000||note.includes('\0'))return res.status(400).json({error:'Enter a note of 1–4000 characters.'});
+  try{
+    const result=await transaction(async run=>{
+      const {rows:[w]}=await run('SELECT id,job_type,assigned_to,assigned_team FROM service_work_orders WHERE id=$1 FOR UPDATE',[id]);
+      if(!w)return {status:404,error:'Work order not found'};
+      if((String(req.user.role||'').toLowerCase()==='sales'&&!canManage(req))||!canAccessWorkOrder(req,w))return {status:403,error:'This job is not assigned to you'};
+      const actor=String(req.user.name||req.user.username||req.user.sub||'Staff').replace(/[\r\n]/g,' ').slice(0,160);
+      const entry='['+new Date().toISOString()+' · '+actor+'] '+note;
+      const {rows:[saved]}=await run("UPDATE service_work_orders SET internal_notes=concat_ws(E'\\n\\n',nullif(internal_notes,''),$2),updated_at=NOW() WHERE id=$1 RETURNING internal_notes",[id,entry]);
+      return {status:201,internal_notes:saved.internal_notes};
+    });
+    if(result.error)return res.status(result.status).json({error:result.error});
+    res.set('Cache-Control','private, no-store').status(201).json({internal_notes:result.internal_notes});
+  }catch(err){console.error('Work order note save failed',err.code||err.name);res.status(500).json({error:'Unable to save note. Please try again.'})}
+});
 
 router.get('/field/work-orders/:id',auth,async(req,res)=>{
   const w=await q(`SELECT w.*,concat_ws(' ',c.first_name,c.last_name) customer_name,c.phone,c.email,c.street,c.street2,c.city,c.state,c.zip,e.equipment_type,e.brand,e.model,e.serial_number
