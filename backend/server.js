@@ -344,6 +344,21 @@ app.post('/internal/agreement-payments',async(req,res)=>{
    }
    return res.json({ready:true});
   }
+  if(op==='unsettled'){
+   const j=await anet({getUnsettledTransactionListRequest:{merchantAuthentication:auth()}});
+   const raw=j.transactions?.transaction??j.transactions??[];
+   // Restrict this report to HTFO agreement invoices and never forward cardholder fields.
+   const transactions=(Array.isArray(raw)?raw:[raw]).map(t=>({
+    invoice:String(t.invoiceNumber||t.order?.invoiceNumber||''),reference:String(t.transId||''),
+    status:String(t.transactionStatus||''),cents:Math.round(Number(t.settleAmount||t.authAmount||0)*100)
+   })).filter(t=>/^SA[0-9a-f]{18}$/.test(t.invoice)&&/^\d{1,20}$/.test(t.reference));
+   return res.json({transactions});
+  }
+  if(op==='lookup'&&/^\d{1,12}$/.test(transactionId)){
+   const tx=await transactionDetails(transactionId);
+   if(String(tx.transId)!==transactionId||!captured(tx))return res.json({paid:false});
+   return res.json({paid:true,transactionId,invoice:tx.order?.invoiceNumber,cents:Math.round(Number(tx.settleAmount||tx.authAmount)*100),utc:tx.submitTimeUTC,status:tx.transactionStatus});
+  }
   if(!/^SA[0-9a-f]{18}$/.test(invoice))return res.sendStatus(400);
   if(op==='form'&&Number.isSafeInteger(cents)&&cents>=100&&cents<=100000000)return res.json(await agreementToken(invoice,cents));
   if(op!=='verify')return res.sendStatus(400);
@@ -351,9 +366,10 @@ app.post('/internal/agreement-payments',async(req,res)=>{
   if(!id)return res.json({paid:false});
   if(!/^\d{1,20}$/.test(String(id)))return res.sendStatus(400);
   const tx=await transactionDetails(id);
+  if(tx.transactionStatus==='declined'&&Number(tx.responseCode)===2&&tx.order?.invoiceNumber===invoice&&String(tx.transId)===String(id))return res.json({paid:false,declined:true});
   if(!captured(tx)||tx.order?.invoiceNumber!==invoice||String(tx.transId)!==String(id))return res.json({paid:false});
   const amount=Math.round(Number(tx.settleAmount||tx.authAmount)*100);
-  return res.json({paid:true,invoice,cents:amount,transactionId:String(id),utc:tx.submitTimeUTC});
+  return res.json({paid:true,invoice,status:tx.transactionStatus,cents:amount,transactionId:String(id),utc:tx.submitTimeUTC});
  }catch(e){console.warn('Agreement gateway check failed',e.code||'unavailable');return res.sendStatus(503)}
 });
 app.post('/internal/pos-autoship/cancel',async(req,res)=>{
