@@ -64,7 +64,7 @@
         </div>
         <label>Diagnosis<textarea name="diagnosis">${esc(w.diagnosis||'')}</textarea></label>
         <label>Work performed<textarea name="work_performed">${esc(w.work_performed||'')}</textarea></label>
-        <label>Internal / technician notes<textarea name="internal_notes">${esc(w.internal_notes||'')}</textarea></label>
+
         <label>Override reason (only needed if changing an automatic charge)<input name="charge_override_reason" value="${esc(w.charge_override_reason||'')}"></label>
         <div class="row end"><button type="button" class="secondary" id="woCancelServiceEdit">Cancel</button><button type="submit">Save Service</button></div>
       </form>
@@ -148,9 +148,14 @@
           ${detailLine('Customer complaint',w.complaint)}
           ${detailLine('Diagnosis',w.diagnosis)}
           ${detailLine('Work performed',w.work_performed)}
-          ${detailLine('Internal notes',w.internal_notes)}
+          ${String(w.job_type||'').toLowerCase()==='delivery'?detailLine('Internal notes',w.internal_notes):''}
         </div>
       </div>
+      ${String(w.job_type||'').toLowerCase()!=='delivery'?`<section class="card" id="woTechnicianPanel"><h3 style="margin:.2rem 0">Technician Notes & Photos</h3>
+        <div id="woNoteHistory" style="white-space:pre-wrap;overflow-wrap:anywhere;margin:.65rem 0">${esc(w.internal_notes||'No notes yet.')}</div>
+        <form id="woProgressNoteForm"><label>Add technician notes<textarea id="woProgressNote" rows="4" maxlength="4000" required placeholder="What did you find? What did you repair? What is still needed?"></textarea></label>
+        <div class="row wrap"><button type="submit" id="woSaveProgressNote">Save Notes / Progress</button><button type="button" class="secondary" id="woCompleteService">Complete Work Order</button></div><p id="woProgressNoteStatus" role="status"></p></form>
+        <div id="woEvidencePanel"></div></section>`:''}
       ${renderDeliveryOrder(x,w)}
       ${String(w.job_type||'').toLowerCase()==='delivery'?`<div class="card"><h3>Delivery Completion</h3><p class="muted">For a new delivery, use the full customer acceptance checklist. For deliveries performed before the digital process, owners can record historical completion without inventing missing signatures or photos.</p><button type="button" id="woOpenDeliveryChecklist" class="secondary">Open Full Delivery Checklist</button>${x.canCompleteHistoricalDelivery&&String(w.status||'').toLowerCase()!=='completed'?`<div style="margin-top:1rem"><h4>Already Delivered? (Historical Jobs Only)</h4><label>Actual delivery date<input id="woHistoricalDate" type="date" max="${new Date().toISOString().slice(0,10)}"></label><label>How was this delivery confirmed?<textarea id="woHistoricalReason" rows="3" placeholder="Example: Verified against the signed paper delivery receipt and office records."></textarea></label><button type="button" id="woCompleteHistorical">Record Historical Delivery Completion</button><p class="muted">Records your name, date, and explanation. Does not create a customer signature or delivery photos.</p></div>`:''}</div>`:renderServiceEditor(w)}
       <div class="card" id="woPartsBox"><p class="muted">Loading parts…</p></div>
@@ -170,6 +175,31 @@
       if(b.trip_charge_override==='')delete b.trip_charge_override;else b.trip_charge_override=n(b.trip_charge_override);
       try{await api(`/work-orders/${id}`,{method:'PATCH',body:JSON.stringify(b)});await refreshWorkOrder(id);await loadWorkOrders();if(activeCustomerId)try{await loadCustomer(activeCustomerId)}catch{}}catch(err){alert(err.message)}
     };
+    if($('#woProgressNoteForm')){
+      $('#woProgressNoteForm').onsubmit=async e=>{
+        e.preventDefault();
+        const input=$('#woProgressNote'),status=$('#woProgressNoteStatus'),btn=$('#woSaveProgressNote'),note=input.value.trim();
+        if(!note){status.textContent='Enter a note first.';return}
+        btn.disabled=true;status.textContent='Saving…';
+        try{
+          const saved=await api('/field/work-orders/'+id+'/notes',{method:'POST',body:JSON.stringify({note})});
+          $('#woNoteHistory').textContent=saved.internal_notes||'';
+          if(input.value.trim()===note)input.value='';
+          status.textContent='Note saved. Work order status and charges unchanged.';
+        }catch(error){status.textContent=error.message}
+        finally{btn.disabled=false}
+      };
+      $('#woCompleteService').onclick=()=>{
+        if($('#woProgressNote').value.trim()){alert('Save your technician note first.');return}
+        $('#woEditServiceBtn').click();
+        const status=$('#woServiceForm [name="status"]');status.value='completed';
+        $('#woServiceForm').scrollIntoView({block:'start',behavior:'smooth'});
+      };
+      try{
+        if(typeof window.mountServiceEvidence!=='function')throw Error('Photo upload unavailable. Reopen the page.');
+        window.mountServiceEvidence($('#woEvidencePanel'),{jobId:id,token:()=>token});
+      }catch(error){$('#woEvidencePanel').textContent=error.message}
+    }
     $('#woDetailActions').innerHTML=x.canDelete?`<button type="button" class="secondary" id="woDeleteBtn">Delete Work Order</button>`:'';
     if($('#woOpenDeliveryChecklist'))$('#woOpenDeliveryChecklist').onclick=()=>{window.location.assign('/field?workOrder='+encodeURIComponent(id)+'&return=operations')};
     if($('#woCompleteHistorical'))$('#woCompleteHistorical').onclick=async()=>{
