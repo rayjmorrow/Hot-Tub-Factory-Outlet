@@ -24,15 +24,18 @@
 <div data-id="selfBox" hidden><p>Steve’s phone only. No selected leads will be contacted. Immediate delivery only.</p>
 <button class="btn primary" data-id="self">Review self-test</button></div>
 <div data-id="campaignBox"><label>Send time · local time, leave blank for immediate delivery<input type="datetime-local" data-id="due"></label>
-<button class="btn secondary" data-id="review">Review recipients & cost</button>
+<button class="btn secondary" data-id="review">Check recipients & cost</button>
 <p data-id="quote"></p><button class="btn primary" data-id="send" disabled>Confirm campaign</button></div>
 <output role="status"></output>
-<details data-id="permissions"><summary>Consent & opt-out</summary>
+<details data-id="permissions"><summary>Authorization records & opt-out</summary>
 <button class="btn secondary" data-id="block">Opt this number out</button>
-<div data-id="admin"><p>Use existing signed call consent if it covers HTFO prerecorded marketing calls. Confirm it once for this selection after checking current federal, state and internal do-not-call lists. This review sends nothing.</p>
+<div data-id="admin"><p>Saved authorizations are reused automatically. No new opt-in or repeat consent confirmation is needed for an already authorized number.</p>
+<label>Current DNC clearance reference and date<input data-id="screen"></label>
+<button class="btn secondary" data-id="refreshClearance">Refresh expired DNC checks only</button>
+<details data-id="newAuthorization"><summary>Record a signed authorization not yet on file</summary>
+<p>Use only signed permission covering HTFO prerecorded marketing calls and a current DNC check. This records the existing permission; it sends nothing.</p>
 <label>Existing authorization reference (optional)<input data-id="evidence"></label>
-<label>DNC clearance reference and date<input data-id="screen"></label>
-<button class="btn secondary" data-id="clear">Attest to consent & clearance</button></div></details>
+<button class="btn secondary" data-id="clear">Record authorization & clearance</button></details></div></details>
 <button class="btn secondary" data-id="verify">Check Twilio voice route</button>
 <details><summary>Recent campaigns</summary><button class="btn secondary" data-id="refreshHistory">Refresh delivery status</button><div data-id="history"></div></details>`;
   document.body.append(dialog);
@@ -158,8 +161,9 @@
     el('permissions').open = false;
     ids = id ? [id] : targets.map(t => t.id);
     el('block').hidden = !id;
-    el('permissions').querySelector('summary').textContent = id ? 'Consent & opt-out' : 'Bulk consent & DNC review';
-    el('clear').textContent = id ? 'Attest to consent & clearance' : 'Record review for ' + ids.length + ' leads';
+    el('permissions').querySelector('summary').textContent = 'Authorization records & opt-out';
+    el('newAuthorization').open = false;
+    el('clear').textContent = id ? 'Record authorization & clearance' : 'Record existing authorizations for selected leads';
     reset();
     wav = null;
     for (const field of ['evidence', 'screen', 'name', 'file', 'due'])
@@ -196,6 +200,15 @@
         : 'Could not verify ownership and voice routing.',
     ),
   );
+  action('refreshClearance', async () => {
+    const screen = el('screen').value.trim();
+    if (!ids.length || screen.length < 10)
+      return status('Enter the current dated DNC clearance reference.');
+    reset();
+    const result = await post('refresh-clearance', {ids, screen});
+    el('permissions').open = false;
+    status(result.saved + ' expired DNC checks refreshed. Existing consent retained. No messages sent. Check recipients again to update the count.');
+  });
   for (const op of ['block', 'clear'])
     action(op, async () => {
       if (!lead && op === 'clear') {
@@ -260,18 +273,27 @@
       r.count +
       ' eligible · ' +
       (ids.length - r.count) +
-      ' excluded (permissions, duplicates or sending restrictions) · ' +
+      ' excluded · ' +
       (r.balance ?? 'Unknown') +
       ' available credits · Up to ' +
       r.count +
       ' credits · ' +
       (r.price ? '$' + (r.price * r.count).toFixed(2) : 'Rate unavailable');
+    const c = r.clearance;
+    const clearanceSummary = c
+      ? [c.recorded + ' selected records already authorized with current DNC clearance',
+          c.stale ? c.stale + ' need only a DNC refresh' : '',
+          c.missing ? c.missing + ' have no saved authorization for the current number' : '',
+          c.optedOut ? c.optedOut + ' opted out' : ''].filter(Boolean).join(' · ')
+      : '';
     if (!r.ready)
       return status(
-        dialog.dataset.mode === 'disabled'
-          ? 'Preview only. Sending is switched off for this CRM. Reviewing leads cannot turn it on.'
-          : 'Sending blocked. Check verification, audience and credits.',
+        (dialog.dataset.mode === 'disabled'
+          ? 'Preview only. Sending is switched off for this CRM.'
+          : 'No campaign available for this selection or insufficient credits.') +
+        (clearanceSummary ? ' ' + clearanceSummary + '.' : ''),
       );
+    if (clearanceSummary) status(clearanceSummary + '. Eligible recipients are ready to send without reconfirming consent.');
     quote = { ids, audio, due, id: crypto.randomUUID(), ...r };
     el('send').disabled = false;
   });
@@ -377,3 +399,4 @@
     status('Recording saved.');
   });
 })();
+
