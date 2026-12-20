@@ -160,7 +160,7 @@ export async function audience(run, ids, audio, job = null) {
     `SELECT l.submission_id lead,l.phone,c.phone approved FROM crm_website_leads l
  LEFT JOIN vm_clearance c ON c.lead=l.submission_id AND c.checked>now()-interval '30 days'
  AND NOT EXISTS(SELECT FROM vm_block WHERE phone=c.phone)
- AND NOT EXISTS(SELECT FROM crm_sms_messages WHERE lower(direction) LIKE 'inbound%' AND right(regexp_replace(from_number,'[^0-9]','','g'),10)=c.phone AND lower(trim(body)) ~ '^(stop|quit|end|cancel|unsubscribe|stopall|revoke|opt out)[.! ]*$')
+ AND NOT EXISTS(SELECT FROM crm_sms_messages WHERE lower(direction) LIKE 'inbound%' AND right(regexp_replace(from_number,'[^0-9]','','g'),10)=c.phone AND lower(trim(body)) ~ '^(stop|quit|end|cancel|unsubscribe|stopall|revoke|opt out|dnc|do not call)[.! ]*$')
  AND NOT EXISTS(SELECT FROM vm_targets t JOIN vm_jobs j ON t.job=j.id WHERE t.phone=c.phone AND (t.status IN ('sending','unknown','submitted') OR (t.status='queued' AND ($3::uuid IS NULL OR t.job<>$3)) OR (j.audio=$2 AND t.status IN ('delivered','failed'))))
  WHERE l.deleted_at IS NULL AND l.submission_id=ANY($1::text[]) ORDER BY l.submission_id`,
     [ids, audio, job],
@@ -224,6 +224,59 @@ export async function enqueue(run, b, actor) {
   }
   return { id: b.id };
 }
+// Consent evidence is durable; DNC screening is time limited. Refreshing a
+// screen must never manufacture new written authorization for a lead.
+export async function refreshExistingClearance(run, ids, screen, actor) {
+  requireOk(Array.isArray(ids) && ids.length > 0 && ids.length <= 1500,
+    'Select between 1 and 1,500 leads');
+  requireOk(typeof screen === 'string' && screen.trim().length >= 10 && screen.length <= 500,
+    'Enter the current dated DNC clearance reference');
+  const selected = [...new Set(ids.map(String))];
+  const leads = await rows(run, `SELECT submission_id, phone FROM crm_website_leads
+    WHERE submission_id=ANY($1::text[]) AND deleted_at IS NULL
+    ORDER BY submission_id FOR UPDATE`, [selected]);
+  const targets = leads.map(l => ({lead:l.submission_id, number:phone(l.phone)}))
+    .filter(t => valid(t.number) && t.number !== caller());
+  const result = await run(`WITH candidates AS (
+    SELECT lead, number AS phone FROM jsonb_to_recordset($1::jsonb) AS t(lead text,number text)
+  ), refreshed AS (
+    UPDATE vm_clearance c SET screen=$2,checked=now(),actor=$3
+    FROM candidates t WHERE c.lead=t.lead AND c.phone=t.phone
+    AND c.checked<=now()-interval '30 days' AND c.screen<>$2
+    AND NOT EXISTS(SELECT FROM vm_block WHERE phone=c.phone)
+    AND NOT EXISTS(SELECT FROM crm_sms_messages WHERE lower(direction) LIKE 'inbound%'
+      AND right(regexp_replace(from_number,'[^0-9]','','g'),10)=c.phone
+      AND lower(trim(body)) ~ '^(stop|quit|end|cancel|unsubscribe|stopall|revoke|opt out|dnc|do not call)[.! ]*$')
+    RETURNING c.lead
+  ) INSERT INTO crm_lead_notes(submission_id,note_type,body,created_by)
+    SELECT lead,'Ringless Voicemail','DNC clearance refreshed; existing written authorization retained',$3
+    FROM refreshed RETURNING submission_id`, [JSON.stringify(targets), screen.trim(), actor]);
+  return {saved:result.rows.length, skipped:selected.length-result.rows.length};
+}
+
+// Return counts only. A changed phone number must have its own authorization.
+export async function clearanceStatus(run, ids) {
+  const records = await rows(run, `SELECT l.phone,c.phone AS authorized,
+    c.checked>now()-interval '30 days' AS current,
+    (EXISTS(SELECT FROM vm_block WHERE phone=right(regexp_replace(l.phone,'[^0-9]','','g'),10))
+      OR EXISTS(SELECT FROM crm_sms_messages WHERE lower(direction) LIKE 'inbound%'
+        AND right(regexp_replace(from_number,'[^0-9]','','g'),10)=right(regexp_replace(l.phone,'[^0-9]','','g'),10)
+        AND lower(trim(body)) ~ '^(stop|quit|end|cancel|unsubscribe|stopall|revoke|opt out|dnc|do not call)[.! ]*$')) AS blocked
+    FROM crm_website_leads l LEFT JOIN vm_clearance c ON c.lead=l.submission_id
+      AND c.phone=right(regexp_replace(l.phone,'[^0-9]','','g'),10)
+    WHERE l.deleted_at IS NULL AND l.submission_id=ANY($1::text[])`, [ids]);
+  const result = {recorded:0, stale:0, missing:0, optedOut:0};
+  for (const r of records) {
+    const n = phone(r.phone);
+    if (!valid(n) || n===caller()) continue;
+    if (r.blocked) result.optedOut++;
+    else if (r.authorized !== n) result.missing++;
+    else if (!r.current) result.stale++;
+    else result.recorded++;
+  }
+  return result;
+}
+
 // Match only the dedicated CRM login, never a display name or prefix.
 async function reviewerId(run) {
   const matches = await rows(run, `SELECT id FROM service_users WHERE active
@@ -267,7 +320,7 @@ export function router(guard, { query: q, tx: transaction } = storage) {
           'CRM role required',
         );
         const admin = ['owner', 'admin'].includes(u.role);
-        const canReview = admin || (['/library', '/permission', '/bulk-clearance'].includes(path)
+        const canReview = admin || (['/library', '/permission', '/bulk-clearance', '/refresh-clearance'].includes(path)
           && String(await reviewerId(q)) === String(req.user.sub));
         res.json(await fn(req.body, u.username, admin, canReview));
       } catch (e) {
@@ -341,6 +394,10 @@ export function router(guard, { query: q, tx: transaction } = storage) {
       )
     )[0];
   });
+  route('/refresh-clearance', (b, user, admin, canReview) => {
+    requireOk(canReview, 'Voicemail reviewer required');
+    return transaction(run => refreshExistingClearance(run, b.ids, b.screen, user));
+  });
   route('/bulk-clearance', (b, user, admin, canReview) => {
     requireOk(canReview, 'Voicemail reviewer required');
     requireOk(Array.isArray(b.targets) && b.targets.length > 0 && b.targets.length <= 1500,
@@ -363,7 +420,7 @@ export function router(guard, { query: q, tx: transaction } = storage) {
         WHERE NOT EXISTS(SELECT FROM vm_block WHERE phone=c.phone)
         AND NOT EXISTS(SELECT FROM crm_sms_messages WHERE lower(direction) LIKE 'inbound%'
           AND right(regexp_replace(from_number,'[^0-9]','','g'),10)=c.phone
-          AND lower(trim(body)) ~ '^(stop|quit|end|cancel|unsubscribe|stopall|revoke|opt out)[.! ]*$')
+          AND lower(trim(body)) ~ '^(stop|quit|end|cancel|unsubscribe|stopall|revoke|opt out|dnc|do not call)[.! ]*$')
         ON CONFLICT(lead,phone) DO UPDATE SET evidence=CASE WHEN $2=$5 THEN vm_clearance.evidence ELSE $2 END,screen=$3,checked=now(),actor=$4
         WHERE ($2<>$5 AND vm_clearance.evidence<>$2) OR vm_clearance.screen<>$3
         RETURNING lead
@@ -439,6 +496,7 @@ export function router(guard, { query: q, tx: transaction } = storage) {
     return {
       fingerprint: fingerprint(targets),
       count: targets.size,
+      clearance: await clearanceStatus(q, b.ids),
       price: price() || null,
       balance,
       ready: enabled() && targets.size > 0 && balance >= targets.size,
@@ -639,3 +697,4 @@ export function startVoicemail() {
     dispatch().catch(() => {});
   }, 30000).unref();
 }
+
