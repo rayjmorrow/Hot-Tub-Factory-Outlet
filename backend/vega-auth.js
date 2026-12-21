@@ -1,17 +1,7 @@
-import {timingSafeEqual, randomUUID} from 'node:crypto';
+import {randomUUID} from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import {q} from './service-db.js';
-
-const READ_ROUTES = [
-  /^\/api\/service\/(?:me|business-rules|dashboard(?:\/receivables)?)$/,
-  /^\/api\/service\/customers(?:\/archived\/list|\/\d+)?$/,
-  /^\/api\/service\/work-orders(?:\/\d+\/detail)?$/,
-  /^\/api\/service\/crm\/v1\/(?:me|dashboard|staff|today|payment-request-status)$/,
-  /^\/api\/service\/crm\/v1\/leads(?:\/[^/]+)?$/,
-  /^\/api\/service\/crm\/v1\/sales-drafts(?:\/\d+\/execution-status)?$/,
-  /^\/api\/service\/crm\/v1\/operations\/spa-balances$/,
-  /^\/api\/service\/fulfillment\/(?:queue|summary)$/
-];
+import {allowedRead,matchesSecret} from './vega-policy.js';
 
 let schemaPromise;
 function ensureSchema(){
@@ -29,16 +19,6 @@ function ensureSchema(){
   CREATE INDEX IF NOT EXISTS vega_api_audit_actor_idx ON vega_api_audit(actor_username,created_at DESC);`)
     .catch(error=>{schemaPromise=undefined;throw error});
   return schemaPromise;
-}
-
-function matchesSecret(received, expected){
-  const a=Buffer.from(String(received||''));
-  const b=Buffer.from(String(expected||''));
-  return a.length===b.length && a.length>=32 && timingSafeEqual(a,b);
-}
-
-function allowedRead(path){
-  return READ_ROUTES.some(pattern=>pattern.test(path));
 }
 
 export default async function vegaAuth(req,res,next){
