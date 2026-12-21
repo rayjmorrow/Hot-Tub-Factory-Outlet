@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import {reviewPaymentClassification} from './agreement-payment-review.js';
 import express from 'express';
 import {readStorePaymentSettings,merchantAuthentication,storeGatewayRequest} from './store-payment-config.js';
 import cors from 'cors';
@@ -343,6 +344,10 @@ app.post('/internal/agreement-payments',async(req,res)=>{
     agreementReadyUntil=Date.now()+30*60*1000;
    }
    return res.json({ready:true});
+  }
+  if(op==='review-classification'){
+   const review=await reviewPaymentClassification(req.body,(operation,args)=>anet({[operation]:{merchantAuthentication:auth(),...args}}));
+   return res.json(review);
   }
   if(op==='unsettled'){
    const j=await anet({getUnsettledTransactionListRequest:{merchantAuthentication:auth()}});
