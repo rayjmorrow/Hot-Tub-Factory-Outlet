@@ -72,3 +72,5 @@
 .vincent-corner-panel{width:min(330px,calc(100vw - 28px));padding:14px;background:white;color:#17202a;border:1px solid #b8c9d9;border-radius:14px;box-shadow:0 8px 28px #17202a33}
 .vincent-corner-panel p{line-height:1.45}
 .vincent-corner-panel .muted{font-size:13px}
+
+@media(max-width:600px){.vincent-corner{right:7px;bottom:7px}.vincent-corner-toggle{padding:3px;border-width:1px}.vincent-corner-toggle>span:not(.vincent-corner-v){display:none}.vincent-corner-v{width:44px;height:44px}}
