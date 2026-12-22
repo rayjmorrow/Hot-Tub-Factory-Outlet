@@ -60,3 +60,8 @@
   #workOrderDetailDialog .detail-grid,
   #workOrderDetailDialog .grid2{grid-template-columns:minmax(0,1fr)}
 }
+
+.vincent-service-guide{margin:12px 0;padding:14px;background:#edf5ff;border:2px solid #7daee0;border-radius:12px}
+.vincent-service-guide p{margin:9px 0;line-height:1.45}
+.vincent-service-guide .muted{font-size:13px}
+#vincentDictateComplaint{margin:-2px 0 10px;min-height:44px}
