@@ -8,6 +8,7 @@ const READ_ROUTES = [
   /^\/api\/service\/crm\/v1\/(?:me|dashboard|staff|today|payment-request-status)$/,
   /^\/api\/service\/crm\/v1\/leads(?:\/[^/]+)?$/,
   /^\/api\/service\/crm\/v1\/sales-drafts(?:\/\d+\/execution-status)?$/,
+  /^\/api\/service\/crm\/v1\/available-spas$/,
   /^\/api\/service\/crm\/v1\/operations\/spa-balances$/,
   /^\/api\/service\/fulfillment\/(?:queue|summary)$/
 ];
