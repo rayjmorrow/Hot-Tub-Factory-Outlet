@@ -8,7 +8,7 @@ function time(v){return v?new Date(v).toLocaleTimeString('en-US',{hour:'numeric'
 function addr(w){return [w.street,w.street2,w.city,w.state,w.zip].filter(Boolean).join(', ')}
 function wazeUrl(w){const a=addr(w);return a?`https://waze.com/ul?q=${encodeURIComponent(a)}&navigate=yes`:''}
 function wazeLink(w,label='Open in Waze'){const u=wazeUrl(w);return u?`<a class=\"waze-link\" href=\"${u}\" target=\"_blank\" rel=\"noopener\">${esc(label)}</a>`:''}
-function mine(rows){if(!user?.name&&!user?.username)return rows;const who=String(user?.name||user?.username||'').trim().toLowerCase(),role=String(user?.role||'').toLowerCase();return rows.filter(w=>role==='delivery'?String(w.job_type||'').toLowerCase()==='delivery':[w.assigned_to,w.assigned_team].some(v=>String(v||'').trim().toLowerCase()===who))}
+function mine(rows){if(!user?.name&&!user?.username)return rows;const who=String(user?.name||user?.username||'').trim().toLowerCase(),role=String(user?.role||'').toLowerCase();return rows.filter(w=>role==='delivery'?['delivery','delivery_followup'].includes(String(w.job_type||'').toLowerCase()):[w.assigned_to,w.assigned_team].some(v=>String(v||'').trim().toLowerCase()===who))}
 function canManageCalendar(){return ['admin','owner','manager','service_manager'].includes(String(user?.role||'').toLowerCase())}
 function isTechnician(){return String(user?.role||'').toLowerCase()==='technician'}
 function visibleRows(rows){return canManageCalendar()?rows:mine(rows)}
@@ -43,11 +43,28 @@ function renderFieldCustomerMessages(rows=[]){
   return '<div class="panel"><h2>Customer Messages</h2><p class="muted">Full service text history for this customer. Review this before starting work.</p><div class="stack">'+rows.map(m=>{const inbound=m.direction==='inbound';const media=Array.isArray(m.media)?m.media:[];return `<div class="job" style="background:${inbound?'#fff':'#eef6ff'}"><div class="row"><b>${inbound?'Customer':'HTFO Service'}</b><span class="muted">${new Date(m.created_at).toLocaleString()}</span></div><div>${esc(m.body||'')}</div>${media.length?`<div class="muted">${media.length} attachment(s) saved in the customer file.</div>`:''}</div>`}).join('')+'</div></div>';
 }
 function renderJob(x){
-  if(String(x.workOrder?.job_type||'')==='delivery')return renderDeliveryWizard(x);
+  const kind=String(x.workOrder?.job_type||'').toLowerCase();
+  if(kind==='delivery')return renderDeliveryWizard(x);
+  if(kind==='delivery_followup')return renderDeliveryFollowup(x);
   renderServiceJob(x);
   if(String(user?.role||'').toLowerCase()!=='sales'){
     window.mountServiceEvidence($('#jobDetail'),{jobId:x.workOrder.id,token:()=>token});
   }
+}
+
+function renderDeliveryFollowup(x){
+  const w=x.workOrder,waiting=String(w.status||'').toLowerCase()==='waiting_parts';
+  $('#jobDetail').innerHTML='<div class="panel"><span class="pill">'+esc(w.status||'Open')+'</span><div class="muted">'+esc(w.work_order_number||'')+'</div><h1>'+esc(w.customer_name||'Customer')+'</h1><div><a href="tel:'+esc(w.phone||'')+'">'+esc(w.phone||'No phone')+'</a></div><div>'+esc(addr(w))+'</div></div>'+
+    '<div class="panel"><h2>Owed delivery item</h2><p>'+esc(w.complaint||'Delivery follow-up')+'</p><p class="muted">'+esc(w.internal_notes||'')+'</p>'+
+    (waiting?'<p class="error"><b>Backordered:</b> leave this follow-up open until the item is physically available for delivery.</p>':'<p>When the item is with you and delivered to the customer, record the completion below.</p>')+
+    '<label><input type="checkbox" id="followupItemDelivered"> I confirm this item was delivered to the customer</label><label>Completion note<textarea id="followupCompletionNote" rows="3" placeholder="Example: Chem kit delivered with the spa start-up instructions."></textarea></label><button type="button" class="primary" id="completeDeliveryFollowup">Mark Item Delivered</button></div>';
+  $('#completeDeliveryFollowup').onclick=async()=>{
+    if(!$('#followupItemDelivered').checked)return alert('Confirm the owed item was delivered to the customer.');
+    const note=$('#followupCompletionNote').value.trim();if(note.length<8)return alert('Add a short completion note.');
+    const button=$('#completeDeliveryFollowup');button.disabled=true;
+    try{await api('/field/delivery-followups/'+w.id+'/complete',{method:'POST',body:JSON.stringify({item_delivered:true,note})});await openJob(w.id);alert('Follow-up completed. The original delivery now shows this item as delivered.')}
+    catch(e){alert(e.message)}finally{if(button.isConnected)button.disabled=false}
+  };
 }
 function renderServiceJob(x){const w=x.workOrder,i=x.invoice,balance=i?Number(i.balance||0):0;$('#jobDetail').innerHTML=renderFieldCustomerMessages(x.customerMessages||[])+`<div class="panel"><div class="row"><span class="pill">${esc(w.status)}</span><span class="muted">${esc(w.work_order_number)}</span></div><h1>${esc(w.customer_name)}</h1><div><a href="tel:${esc(w.phone||'')}">${esc(w.phone||'No phone')}</a></div><div>${esc(addr(w))}</div><div class="muted">${esc([w.equipment_type,w.brand,w.model,w.serial_number&&('S/N '+w.serial_number)].filter(Boolean).join(' · '))}</div></div><div class="panel"><h2>Work</h2><label>Status<select id="fieldStatus"><option>scheduled</option><option>confirmed</option><option>en route</option><option>on site</option><option>awaiting parts</option><option>return visit needed</option><option>completed</option></select></label><label>Diagnosis<textarea id="fieldDiagnosis" rows="3">${esc(w.diagnosis||'')}</textarea></label><label>Work performed<textarea id="fieldWork" rows="3">${esc(w.work_performed||'')}</textarea></label><div class="grid2"><label>Labor hours<input id="fieldHours" type="number" min="0" step="0.25" value="${Number(w.labor_hours||0)}"></label><label>Parts used<input id="fieldParts" value="${esc(w.parts_used||'')}"></label></div><button id="saveFieldWork" class="primary">Save Job Update</button></div><div class="panel"><h2>Invoice</h2>${i?`<div class="money">${money(i.total_amount)}</div><div>Paid ${money(i.amount_paid)} · <b>${money(balance)} balance</b></div><div class="muted">${esc(i.invoice_number)} · ${esc(i.status)}</div>${x.payments.length?`<h3>Payments</h3>${x.payments.map(p=>`<div>${money(p.amount)} · ${esc(p.payment_method)}${p.reference_number?` #${esc(p.reference_number)}`:''}<span class="muted"> · ${esc(p.collected_by_name||'')}</span></div>`).join('')}`:''}${balance>0?'<div class="paybar"><button id="collectPayment" class="primary">Collect Payment</button></div>':'<p class="ok">PAID IN FULL</p>'}`:`<p>No invoice yet.</p><button id="createInvoice" class="primary">Create Invoice</button>`}</div>`;$('#fieldStatus').value=w.status||'scheduled';$('#saveFieldWork').onclick=saveWork;if($('#createInvoice'))$('#createInvoice').onclick=createInvoice;if($('#collectPayment'))$('#collectPayment').onclick=()=>openPayment(i)}
 

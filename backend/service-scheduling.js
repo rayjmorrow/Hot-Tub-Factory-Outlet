@@ -20,6 +20,8 @@ export async function initServiceScheduling(){
     ALTER TABLE service_work_orders ADD COLUMN IF NOT EXISTS delivery_happy_photo TEXT;
     ALTER TABLE service_work_orders ADD COLUMN IF NOT EXISTS delivery_signature_data TEXT;
     ALTER TABLE service_work_orders ADD COLUMN IF NOT EXISTS delivery_completed_by TEXT;
+    ALTER TABLE service_work_orders ADD COLUMN IF NOT EXISTS parent_delivery_work_order_id BIGINT REFERENCES service_work_orders(id) ON DELETE SET NULL;
+    ALTER TABLE service_work_orders ADD COLUMN IF NOT EXISTS delivery_followup_key TEXT;
 
     CREATE TABLE IF NOT EXISTS service_dispatch_resources (
       id BIGSERIAL PRIMARY KEY,

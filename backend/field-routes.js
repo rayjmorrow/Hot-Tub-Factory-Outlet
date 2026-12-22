@@ -26,7 +26,7 @@ function canAccessWorkOrder(req,w){
   if(canManage(req))return true;
   const role=String(req.user?.role||'').toLowerCase();
   if(role==='sales')return true;
-  if(role==='delivery')return String(w.job_type||'').toLowerCase()==='delivery';
+  if(role==='delivery')return ['delivery','delivery_followup'].includes(String(w.job_type||'').toLowerCase());
   const who=String(req.user?.name||req.user?.username||'').trim().toLowerCase();
   return [w.assigned_to,w.assigned_team].some(v=>String(v||'').trim().toLowerCase()===who);
 }
@@ -132,44 +132,92 @@ router.patch('/field/deliveries/:id/progress',auth,async(req,res)=>{
 });
 
 router.post('/field/deliveries/:id/complete',auth,async(req,res)=>{
-  const w=(await q('SELECT * FROM service_work_orders WHERE id=$1',[req.params.id])).rows[0];
-  if(!w)return res.status(404).json({error:'Delivery not found'});
-  if(!canAccessWorkOrder(req,w))return res.status(403).json({error:'This delivery is not assigned to you'});
-  if(String(w.job_type||'')!=='delivery')return res.status(400).json({error:'This work order is not a delivery'});
+  try{
+    const result=await transaction(async run=>{
+      const w=(await run('SELECT * FROM service_work_orders WHERE id=$1 FOR UPDATE',[req.params.id])).rows[0];
+      if(!w)return {status:404,error:'Delivery not found'};
+      if(!canAccessWorkOrder(req,w))return {status:403,error:'This delivery is not assigned to you'};
+      if(String(w.job_type||'').toLowerCase()!=='delivery')return {status:400,error:'This work order is not a delivery'};
+      if(String(w.status||'').toLowerCase()==='completed')return {status:409,error:'This delivery is already completed'};
 
-  const missing=[];
-  if(!clean(w.delivery_serial_number))missing.push('serial number');
-  if(!w.delivery_correct_spa)missing.push('correct spa verification');
-  if(!w.delivery_package_confirmed)missing.push('included items verification');
-  if(!w.delivery_damage_reviewed)missing.push('damage/backorder review');
-  if(!w.delivery_proof_photo)missing.push('proof-of-delivery photo');
-  if(!w.delivery_happy_photo)missing.push('happy picture');
-  if(!w.delivery_customer_reviewed)missing.push('customer review');
-  if(!w.delivery_acceptance_confirmed)missing.push('customer acknowledgement');
-  if(!w.delivery_signature_accepted||!w.delivery_signature_data)missing.push('accepted customer signature');
-  const itemStatuses=Array.isArray(w.delivery_item_statuses)?w.delivery_item_statuses:[];
-  if(itemStatuses.length){
-    const byKey=new Map(itemStatuses.map(item=>[String(item.key),item]));
-    const required=[['promo-step','Promo Step'],['frog-ease-kit','Frog Ease Start-Up Kit'],['cover-lifter','Cover lifter / accessory']];
-    if(w.customer_order_id){
-      const orderRows=(await q('SELECT id,description,quantity FROM service_customer_order_items WHERE order_id=$1 ORDER BY id',[w.customer_order_id])).rows;
-      for(const item of orderRows)required.push(['order-'+item.id,String(item.description||'Order item')]);
-    }
-    const unresolved=required.filter(([key])=>!byKey.has(key));
-    if(unresolved.length)missing.push('status for '+unresolved.map(x=>x[1]).join(', '));
-    if(itemStatuses.some(item=>(item.status==='owed'||item.status==='backordered')&&!String(item.note||'').trim()))missing.push('follow-up note for owed items');
-  }
-  if(missing.length)return res.status(409).json({error:'Delivery cannot be completed. Missing: '+missing.join(', '),missing});
+      const missing=[];
+      if(!clean(w.delivery_serial_number))missing.push('serial number');
+      if(!w.delivery_correct_spa)missing.push('correct spa verification');
+      if(!w.delivery_package_confirmed)missing.push('included items verification');
+      if(!w.delivery_damage_reviewed)missing.push('damage/backorder review');
+      if(!w.delivery_proof_photo)missing.push('proof-of-delivery photo');
+      if(!w.delivery_happy_photo)missing.push('happy picture');
+      if(!w.delivery_customer_reviewed)missing.push('customer review');
+      if(!w.delivery_acceptance_confirmed)missing.push('customer acknowledgement');
+      if(!w.delivery_signature_accepted||!w.delivery_signature_data)missing.push('accepted customer signature');
 
-  const actor=req.user?.name||req.user?.username||'Delivery';
-  const updated=(await q(`UPDATE service_work_orders
-    SET status='completed',completed_at=NOW(),delivery_completed_by=$2,customer_signature=delivery_signature_data,updated_at=NOW()
-    WHERE id=$1 RETURNING *`,[req.params.id,actor])).rows[0];
+      const itemStatuses=Array.isArray(w.delivery_item_statuses)?w.delivery_item_statuses:[];
+      const byKey=new Map(itemStatuses.map(item=>[String(item.key),item]));
+      const required=[['promo-step','Promo Step'],['frog-ease-kit','Frog Ease Start-Up Kit'],['cover-lifter','Cover lifter / accessory']];
+      if(w.customer_order_id){
+        const orderRows=(await run('SELECT id,description,quantity FROM service_customer_order_items WHERE order_id=$1 ORDER BY id',[w.customer_order_id])).rows;
+        for(const item of orderRows)required.push(['order-'+item.id,String(item.description||'Order item')]);
+      }
+      const unresolved=required.filter(([key])=>!byKey.has(key));
+      if(unresolved.length)missing.push('status for '+unresolved.map(x=>x[1]).join(', '));
+      if(itemStatuses.some(item=>(item.status==='owed'||item.status==='backordered')&&!String(item.note||'').trim()))missing.push('follow-up note for owed items');
+      if(missing.length)return {status:409,error:'Delivery cannot be completed. Missing: '+missing.join(', '),missing};
 
-  if(updated.equipment_id && clean(updated.delivery_serial_number)){
-    await q('UPDATE service_equipment SET serial_number=$2,updated_at=NOW() WHERE id=$1',[updated.equipment_id,clean(updated.delivery_serial_number)]);
-  }
-  res.json({ok:true,workOrder:updated});
+      const actor=String(req.user?.name||req.user?.username||'Delivery').replace(/[\r\n]/g,' ').slice(0,160);
+      const updated=(await run('UPDATE service_work_orders SET status=$2,completed_at=NOW(),delivery_completed_by=$3,customer_signature=delivery_signature_data,updated_at=NOW() WHERE id=$1 RETURNING *',[req.params.id,'completed',actor])).rows[0];
+      if(updated.equipment_id&&clean(updated.delivery_serial_number)){
+        await run('UPDATE service_equipment SET serial_number=$2,updated_at=NOW() WHERE id=$1',[updated.equipment_id,clean(updated.delivery_serial_number)]);
+      }
+
+      const followUps=[];
+      for(const item of itemStatuses.filter(x=>x.status==='owed'||x.status==='backordered')){
+        const existing=(await run('SELECT id,work_order_number,status FROM service_work_orders WHERE parent_delivery_work_order_id=$1 AND delivery_followup_key=$2',[w.id,item.key])).rows[0];
+        if(existing){followUps.push(existing);continue}
+        const number='WO-FU-'+w.id+'-'+item.key;
+        const label=String(item.description||'Delivery item').slice(0,180);
+        const state=item.status==='backordered'?'waiting_parts':'requested';
+        const note=String(item.note||'').slice(0,500);
+        const child=(await run('INSERT INTO service_work_orders (work_order_number,customer_id,equipment_id,customer_order_id,assigned_to,assigned_team,job_type,status,priority,complaint,internal_notes,parent_delivery_work_order_id,delivery_followup_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id,work_order_number,status',[
+          number,w.customer_id,w.equipment_id,w.customer_order_id,'Delivery','Delivery','delivery_followup',state,'normal',
+          'DELIVERY FOLLOW-UP: '+label+' · '+String(item.quantity||1)+' owed',
+          'Created automatically when delivery '+String(w.work_order_number||w.id)+' was completed. Item status: '+item.status+'. '+note,
+          w.id,item.key
+        ])).rows[0];
+        followUps.push(child);
+      }
+      return {status:200,body:{ok:true,workOrder:updated,followUps}};
+    });
+    if(result.error)return res.status(result.status).json({error:result.error,missing:result.missing});
+    res.status(result.status).json(result.body);
+  }catch(err){console.error('Delivery completion failed:',err);res.status(500).json({error:'Unable to complete the delivery and create its follow-up work orders'});}
 });
 
+router.post('/field/delivery-followups/:id/complete',auth,async(req,res)=>{
+  const note=String(req.body?.note||'').trim();
+  if(req.body?.item_delivered!==true)return res.status(400).json({error:'Confirm the owed item was delivered to the customer.'});
+  if(note.length<8||note.length>1000)return res.status(400).json({error:'Add a short completion note (at least 8 characters).'});
+  try{
+    const result=await transaction(async run=>{
+      const w=(await run('SELECT * FROM service_work_orders WHERE id=$1 FOR UPDATE',[req.params.id])).rows[0];
+      if(!w)return {status:404,error:'Follow-up work order not found'};
+      if(!canAccessWorkOrder(req,w))return {status:403,error:'This follow-up is not assigned to you'};
+      if(String(w.job_type||'').toLowerCase()!=='delivery_followup')return {status:400,error:'This is not a delivery-item follow-up'};
+      if(['completed','cancelled','canceled','closed'].includes(String(w.status||'').toLowerCase()))return {status:409,error:'This follow-up is already closed'};
+      const actor=String(req.user?.name||req.user?.username||'Delivery').replace(/[\r\n]/g,' ').slice(0,160);
+      const stamped='['+new Date().toISOString()+' · '+actor+'] Item delivered to customer: '+note;
+      const updated=(await run("UPDATE service_work_orders SET status='completed',completed_at=NOW(),work_performed=$2,internal_notes=concat_ws(E'\\n\\n',nullif(internal_notes,''),$3),updated_at=NOW() WHERE id=$1 RETURNING id,work_order_number,status,completed_at",[w.id,note,stamped])).rows[0];
+      if(w.parent_delivery_work_order_id&&w.delivery_followup_key){
+        const parent=(await run('SELECT id,delivery_item_statuses FROM service_work_orders WHERE id=$1 FOR UPDATE',[w.parent_delivery_work_order_id])).rows[0];
+        if(parent){
+          const statuses=Array.isArray(parent.delivery_item_statuses)?parent.delivery_item_statuses:[];
+          const next=statuses.map(item=>String(item.key)===String(w.delivery_followup_key)?{...item,status:'delivered',note:'Completed by '+updated.work_order_number+': '+note}:item);
+          await run("UPDATE service_work_orders SET delivery_item_statuses=$2::jsonb,internal_notes=concat_ws(E'\\n\\n',nullif(internal_notes,''),$3),updated_at=NOW() WHERE id=$1",[parent.id,JSON.stringify(next),stamped]);
+        }
+      }
+      return {status:200,body:{ok:true,workOrder:updated}};
+    });
+    if(result.error)return res.status(result.status).json({error:result.error});
+    res.status(result.status).json(result.body);
+  }catch(err){console.error('Delivery follow-up completion failed:',err);res.status(500).json({error:'Unable to complete the delivery-item follow-up'});}
+});
 export default router;

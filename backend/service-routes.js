@@ -221,7 +221,7 @@ router.get('/work-orders',auth,async(req,res)=>{
     : role==='delivery'
       ? await q(`SELECT w.*,concat_ws(' ',c.first_name,c.last_name) customer_name,c.phone,c.city,c.state,e.brand,e.model,e.equipment_type,e.serial_number
         FROM service_work_orders w JOIN service_customers c ON c.id=w.customer_id LEFT JOIN service_equipment e ON e.id=w.equipment_id
-        WHERE (((w.scheduled_start BETWEEN $1 AND $2) OR lower(coalesce(w.status,'')) NOT IN ('completed','cancelled','canceled','closed')) AND lower(coalesce(w.job_type,''))='delivery') ORDER BY w.scheduled_start NULLS LAST`,[from,to])
+        WHERE (((w.scheduled_start BETWEEN $1 AND $2) OR lower(coalesce(w.status,'')) NOT IN ('completed','cancelled','canceled','closed')) AND lower(coalesce(w.job_type,'')) IN ('delivery','delivery_followup')) ORDER BY w.scheduled_start NULLS LAST`,[from,to])
       : await q(`SELECT w.*,concat_ws(' ',c.first_name,c.last_name) customer_name,c.phone,c.city,c.state,e.brand,e.model,e.equipment_type,e.serial_number
         FROM service_work_orders w JOIN service_customers c ON c.id=w.customer_id LEFT JOIN service_equipment e ON e.id=w.equipment_id
         WHERE (((w.scheduled_start BETWEEN $1 AND $2) OR lower(coalesce(w.status,'')) NOT IN ('completed','cancelled','canceled','closed')) AND (lower(coalesce(w.assigned_to,''))=lower($3) OR lower(coalesce(w.assigned_team,''))=lower($3))) ORDER BY w.scheduled_start NULLS LAST`,[from,to,who]);
