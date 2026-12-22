@@ -47,53 +47,56 @@ async function spaBalancePanel(host,query){
  const user=currentServiceUser;
  if(!['owner','admin','sales','manager','service_manager'].includes(user?.role)){host.replaceChildren();return}
  const container=document.createElement('div');host.replaceChildren(container);
- container.className='card';container.style.margin='12px 0';container.textContent='Checking signed spa agreements…';
+ container.className='card';container.style.margin='12px 0';container.textContent='Checking sales agreements…';
  const valid=()=>container.isConnected&&user===currentServiceUser;
  try{
   const rows=await api('/crm/v1/operations/spa-balances?'+query);
   if(!valid())return;
-  container.innerHTML='<div class="row between wrap"><strong>Signed spa agreements</strong><button type="button" class="secondary">Refresh balance</button></div>';
+  container.innerHTML='<div class="row between wrap"><strong>Sales agreements</strong><button type="button" class="secondary">Refresh</button></div>';
   container.querySelector('button').onclick=()=>spaBalancePanel(host,query);
-  if(!rows.length)container.append('No matching signed agreement visible. Check Sales CRM before scheduling.');
+  if(!rows.length)container.append('No signed or paper-signed agreement found. Check Sales CRM before scheduling.');
   for(const d of rows){
    const box=document.createElement('div');box.style.cssText='padding:12px 0;border-top:1px solid #ccdce6;margin-top:10px';
    const saleItems=[d.manufacturer_add_ons,d.cover_lift_model,d.step_model,d.accessories].filter(Boolean);
    const saleDetails=[d.model,d.serial?'Serial '+d.serial:'',d.shell?'Shell '+d.shell:'',d.cabinet?'Cabinet '+d.cabinet:'',d.location?'Location '+d.location:'',...saleItems].filter(Boolean);
-   box.innerHTML='<b>Invoice #'+esc(d.invoice_number||d.id)+' · '+esc(d.name)+' · '+esc(d.model)+'</b> '+esc(d.date)+'<p>Balance '+money(d.balance/100)+' · '+(d.balance===0?'Paid in full':d.covered?'Covered by completed financing':d.due>0?'Collect '+money(d.due/100)+' before delivery scheduling':'Verify financing before scheduling')+'</p>'+ (saleDetails.length?'<p><b>Product and delivery items:</b> '+saleDetails.map(esc).join(' · ')+'</p>':'');
+   const ref=d.executed?('Invoice #'+esc(d.invoice_number||d.id)):('Draft DRAFT-'+String(d.id).padStart(5,'0'));
+   const balanceLine=d.executed?'<p>Balance '+money(d.balance/100)+' · '+(d.balance===0?'Paid in full':d.covered?'Covered by completed financing':d.due>0?'Collect '+money(d.due/100)+' before delivery scheduling':'Verify financing before scheduling')+'</p>':'<p>Draft balance '+money(d.balance/100)+' · confirm against the signed paper copy.</p>';
+   box.innerHTML='<b>'+ref+' · '+esc(d.name)+' · '+esc(d.model)+'</b> '+esc(d.date||'')+'<p><b>Status:</b> '+esc(d.signature_status||'Agreement status unavailable')+'</p>'+balanceLine+(saleDetails.length?'<p><b>Product and delivery items:</b> '+saleDetails.map(esc).join(' · ')+'</p>':'');
    container.append(box);
    if($('#workDialog')?.open&&$('#workForm [name="job_type"]')?.value==='delivery'&&String($('#workDialog').dataset.customerId||'')===String(new URLSearchParams(query).get('customer')||'')){
     const use=document.createElement('button');use.type='button';use.className='secondary';use.textContent='Add sale details to delivery notes';
     use.onclick=()=>{const field=$('#workDescription');if(!field)return;const line=saleDetails.join(' · ');field.value=field.value.trim()?field.value.trim()+'\n'+line:line;field.focus();};
     box.append(use);
    }
-   const view=document.createElement('button');
-   view.type='button';view.className='secondary';view.textContent='View signed contract (PDF)';
-   const original=view.cloneNode(false);
-   original.textContent='Original signed PDF';
-   view.textContent='Print agreement with invoice #';
-   for(const btn of [view,original])btn.onclick=async()=>{
-    const tab=window.open('','_blank');
-    if(tab)tab.opener=null;
-    btn.disabled=true;
-    try{
-     const response=await fetch(API+'/crm/v1/sales-drafts/'+encodeURIComponent(d.id)+'/executed-pdf'+(btn===view?'?print=duplex':''),{headers:{Authorization:'Bearer '+token},cache:'no-store'});
-     if(!response.ok||!response.headers.get('content-type')?.includes('application/pdf'))throw Error();
-     const pdf=await response.blob();
-     if(!valid()){tab?.close();return}
-     const url=URL.createObjectURL(pdf);
-     if(tab&&!tab.closed)tab.location.replace(url);
-     else{const a=document.createElement('a');a.href=url;a.download='HTFO-Signed-'+d.id+'.pdf';a.click()}
-     setTimeout(()=>URL.revokeObjectURL(url),120000);
-    }catch{tab?.close();alert('Unable to open the signed contract. Refresh the customer or check your access.')}
-    finally{btn.disabled=false}
-   };
-   box.append(view,' ',original);
-   const pay=document.createElement('button');pay.className='ht-pay';pay.type='button';pay.textContent='Make / Record Payment';
-   pay.onclick=()=>{if(valid())htPayment('d'+d.id,api,()=>{if(valid())spaBalancePanel(host,query)})};
-   box.append(' ',pay);
-
+   if(d.executed){
+    const view=document.createElement('button');
+    view.type='button';view.className='secondary';view.textContent='View signed contract (PDF)';
+    const original=view.cloneNode(false);
+    original.textContent='Original signed PDF';
+    view.textContent='Print agreement with invoice #';
+    for(const btn of [view,original])btn.onclick=async()=>{
+     const tab=window.open('','_blank');
+     if(tab)tab.opener=null;
+     btn.disabled=true;
+     try{
+      const response=await fetch(API+'/crm/v1/sales-drafts/'+encodeURIComponent(d.id)+'/executed-pdf'+(btn===view?'?print=duplex':''),{headers:{Authorization:'Bearer '+token},cache:'no-store'});
+      if(!response.ok||!response.headers.get('content-type')?.includes('application/pdf'))throw Error();
+      const pdf=await response.blob();
+      if(!valid()){tab?.close();return}
+      const url=URL.createObjectURL(pdf);
+      if(tab&&!tab.closed)tab.location.replace(url);
+      else{const a=document.createElement('a');a.href=url;a.download='HTFO-Signed-'+d.id+'.pdf';a.click()}
+      setTimeout(()=>URL.revokeObjectURL(url),120000);
+     }catch{tab?.close();alert('Unable to open the signed contract. Refresh the customer or check your access.')}
+     finally{btn.disabled=false}
+    };
+    box.append(view,' ',original);
+    const pay=document.createElement('button');pay.className='ht-pay';pay.type='button';pay.textContent='Make / Record Payment';
+    pay.onclick=()=>{if(valid())htPayment('d'+d.id,api,()=>{if(valid())spaBalancePanel(host,query)})};
+    box.append(' ',pay);
+   }
   }
- }catch(e){if(valid())container.textContent='Unable to verify spa balance. Check Sales CRM before scheduling.'}
+ }catch(e){if(valid())container.textContent='Unable to verify sales agreement. Check Sales CRM before scheduling.'}
 }
 async function loadReceivables(){
   const panel=$('#receivablesPanel');if(!panel)return;
