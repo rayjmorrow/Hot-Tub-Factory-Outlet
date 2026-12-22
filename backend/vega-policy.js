@@ -5,6 +5,7 @@ const READ_ROUTES = [
   /^\/api\/service\/customers(?:\/archived\/list|\/\d+)?$/,
   /^\/api\/service\/parts\/knowledge$/,
   /^\/api\/service\/work-orders(?:\/\d+\/detail)?$/,
+  /^\/api\/service\/dispatch-availability$/,
   /^\/api\/service\/crm\/v1\/(?:me|dashboard|staff|today|payment-request-status)$/,
   /^\/api\/service\/crm\/v1\/leads(?:\/[^/]+)?$/,
   /^\/api\/service\/crm\/v1\/sales-drafts(?:\/\d+\/execution-status)?$/,
