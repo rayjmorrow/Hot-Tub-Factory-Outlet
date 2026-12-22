@@ -26,6 +26,11 @@ export function allowedAction(method,path,confirmation){
   if(method!=='POST')return false;
   if(path==='/api/service/work-orders')
     return confirmation==='work-order-create'&&process.env.VEGA_ALLOW_SERVICE_REQUEST_CREATE==='true';
+  if(path==='/api/service/crm/v1/leads')
+    return confirmation==='contact-create'&&process.env.VEGA_ALLOW_CONTACT_CREATE==='true';
+  const noteMatch=String(path||'').match(/^\\/api\\/service\\/field\\/work-orders\\/([1-9]\\d{0,14})\\/notes$/);
+  if(noteMatch)
+    return confirmation==='work-order-note'&&process.env.VEGA_ALLOW_WORK_ORDER_NOTES==='true';
   const parts=String(path||'').split('/');
   const customerPath=parts.length===6&&parts[1]==='api'&&parts[2]==='service'&&parts[3]==='customers'&&Number.isSafeInteger(Number(parts[4]))&&Number(parts[4])>0;
   if(customerPath&&parts[5]==='payment-authorization-link')
