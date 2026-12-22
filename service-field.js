@@ -234,6 +234,7 @@ function renderDeliveryWizard(x){
   function showStep(n){
     step=Math.max(1,Math.min(10,n));
     window.vincentDeliveryCurrent={step,prompt:deliveryVoicePrompts[step]||'',read:()=>{if(!('speechSynthesis' in window)){alert('Spoken guidance is not supported in this browser.');return}deliveryVoiceEnabled=true;const toggle=$('#deliveryVoiceToggle');if(toggle)toggle.textContent='VOICE GUIDE ON · STOP';speakDeliveryStep(step)}};
+    const cornerMessage=$('#vincentFieldMessage');if(cornerMessage)cornerMessage.textContent='Step '+step+' of 10. '+(deliveryVoicePrompts[step]||'Follow the instruction shown on screen.');
     steps.forEach(el=>el.classList.toggle('active',Number(el.dataset.dstep)===step));
     $('#deliveryStepLabel').textContent='STEP '+step+' OF 10';
     $('#deliveryStepBar').style.width=(step*10)+'%';
@@ -384,7 +385,7 @@ boot();
 function mountVincentCorner(){
   if($('#vincentCornerToggle'))return;
   const root=document.createElement('aside');root.className='vincent-field-corner';root.hidden=Boolean($('#app')?.hidden);
-  root.innerHTML='<section class="vincent-field-panel" id="vincentFieldPanel" hidden aria-label="Vincent field help"><div class="row between"><b>Vincent · Field guide</b><button type="button" class="secondary" id="vincentFieldClose" aria-label="Close Vincent help">×</button></div><p id="vincentFieldMessage">Open your delivery and I can help with the current step.</p><button type="button" class="primary" id="vincentFieldRead" hidden>Read this step aloud</button><p class="muted">You can leave this helper closed and reopen it whenever you want guidance.</p></section><button type="button" class="vincent-field-toggle" id="vincentCornerToggle" aria-expanded="false" aria-controls="vincentFieldPanel"><span class="vincent-field-v" aria-hidden="true">V</span><span>Vincent</span></button>';
+  root.innerHTML='<section class="vincent-field-panel" id="vincentFieldPanel" hidden aria-label="Vincent field help"><div class="row between"><b>Vincent · Field guide</b><button type="button" class="secondary" id="vincentFieldClose" aria-label="Close Vincent help">×</button></div><p id="vincentFieldMessage">Open your delivery and I can help with the current step.</p><button type="button" class="primary" id="vincentFieldRead" hidden>Start spoken guidance</button><p class="muted">You can leave this helper closed and reopen it whenever you want guidance.</p></section><button type="button" class="vincent-field-toggle" id="vincentCornerToggle" aria-expanded="false" aria-controls="vincentFieldPanel"><span class="vincent-field-v" aria-hidden="true">V</span><span>Vincent</span></button>';
   document.body.append(root);
   const panel=$('#vincentFieldPanel'),toggle=$('#vincentCornerToggle');
   function refresh(){
