@@ -576,6 +576,17 @@ const listFromWholesale=cents=>{
  const par=((cents/100+750)/0.6)+600;
  return Math.ceil((par/0.76)*1.33);
 };
+router.get('/crm/v1/available-spas',...guard,salesIdentity,async(req,res)=>{
+ try{
+  const brand=String(req.query.brand||'').trim(),model=String(req.query.model||'').trim();
+  if(!brand||!model)return res.status(400).json({error:'Brand and model required'});
+  const rows=(await q(`SELECT id,serial,brand,model,shell,cabinet,options,location,status
+   FROM htfo_inventory_spa
+   WHERE status='available' AND lower(trim(brand))=lower($1) AND lower(trim(model))=lower($2)
+   ORDER BY location,serial LIMIT 100`,[brand,model])).rows;
+  res.set('Cache-Control','no-store').json(rows);
+ }catch(e){res.status(500).json({error:'Unable to check available spa inventory'})}
+});
 router.get('/crm/v1/sales-pricebook/quote',...guard,salesIdentity,async(req,res)=>{
  try{
   const brand=String(req.query.brand||'').trim(),model=String(req.query.model||'').trim();
@@ -1164,13 +1175,13 @@ router.get('/crm/v1/operations/spa-balances',...guard,salesIdentity,ledgerHandle
  WHERE d.archived_at IS NULL AND ($1::boolean OR d.owner_user_id=$2)
  AND ($3::bigint=d.id OR EXISTS(
  SELECT 1 FROM service_customers c WHERE c.id=$4 AND c.active AND c.archived_at IS NULL
- AND EXISTS(SELECT FROM crm_signed_customer_links m WHERE m.draft_id=d.id AND m.customer_id=c.id)
- AND lower(trim(c.first_name))=lower(trim(d.document->'customer'->>'first_name'))
- AND lower(trim(c.last_name))=lower(trim(d.document->'customer'->>'last_name'))
- AND ((trim(c.email)<>'' AND lower(trim(c.email))=lower(trim(d.document->'customer'->>'email')))
- OR (length(regexp_replace(c.phone,'[^0-9]','','g'))>=10 AND right(regexp_replace(c.phone,'[^0-9]','','g'),10)=right(regexp_replace(d.document->'customer'->>'phone','[^0-9]','','g'),10)))))
+ AND (
+ EXISTS(SELECT FROM crm_signed_customer_links m WHERE m.draft_id=d.id AND m.customer_id=c.id)
+ OR ((trim(c.email)<>'' AND lower(trim(c.email))=lower(trim(d.document->'customer'->>'email')))
+ OR (length(regexp_replace(c.phone,'[^0-9]','','g'))>=10 AND right(regexp_replace(c.phone,'[^0-9]','','g'),10)=right(regexp_replace(d.document->'customer'->>'phone','[^0-9]','','g'),10)))
+)))
  ORDER BY d.updated_at DESC`,[mayRequestAcrossSales(req),req.user.sub,agreement||null,customer||null])).rows;
- res.json(rows.map(({id,version,invoice_number,document:d})=>({id,version,invoice_number,name:[d.customer.first_name,d.customer.last_name].join(' '),model:[d.spa.brand,d.spa.model].join(' '),date:d.contract_date,phone:d.customer.phone,email:d.customer.email,balance:d.totals.balance,due:spaRequestDue(d),covered:!!d.totals.payment_requirement_met})));
+ res.json(rows.map(({id,version,invoice_number,document:d})=>{const parts=classifyOrderItems(d.items||[]);return {id,version,invoice_number,name:[d.customer.first_name,d.customer.last_name].join(' '),model:[d.spa.brand,d.spa.model].filter(Boolean).join(' '),serial:d.spa.serial||'',shell:d.spa.shell||'',cabinet:d.spa.cabinet||'',manufacturer_add_ons:d.spa.manufacturer_add_ons||'',cover_lift_model:parts.cover_lift_model,step_model:parts.step_model,accessories:parts.accessories,location:d.location||'',date:d.contract_date,phone:d.customer.phone,email:d.customer.email,balance:d.totals.balance,due:spaRequestDue(d),covered:!!d.totals.payment_requirement_met}}));
 }));
 router.get('/crm/v1/secure-payment',(_req,res)=>res.set('Cache-Control','no-store').set('Referrer-Policy','no-referrer').type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HTFO | Agreement payment</title><style>body{font:17px/1.5 system-ui;background:#edf5fb;color:#103450;margin:0}main{margin:10vh auto;max-width:420px;background:white;padding:28px;border-radius:18px}button{background:#075e86;color:white;font:inherit;padding:14px;border:0;border-radius:10px;width:100%}h1{font-size:24px}a{color:#075e86}</style></head><body><main><b>HOT TUB FACTORY OUTLET</b><h1>Agreement payment</h1><p role="status" id="status">Checking your payment request…</p><button id="go" hidden>Continue to Authorize.Net</button><p>Enter card details only on Authorize.Net. If you already paid, contact us before trying again.</p><a href="tel:+14123260361">412-326-0361</a></main><script src="/api/service/crm/v1/secure-payment.js"></script></body></html>`));
 router.get('/crm/v1/secure-payment.js',(_req,res)=>res.type('application/javascript').send(`

@@ -3,6 +3,7 @@ import express from 'express';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { q } from './service-db.js';
+import { ensureServiceCustomerEmails } from './service-email-routes.js';
 
 const router=express.Router();
 const clean=v=>v==null?null:String(v).trim();
@@ -33,6 +34,26 @@ export async function ensure(){
   await q('ALTER TABLE service_customer_messages ADD COLUMN IF NOT EXISTS sent_by TEXT');
   await q('CREATE INDEX IF NOT EXISTS idx_service_customer_messages_customer ON service_customer_messages(customer_id,created_at)');
   await q("CREATE INDEX IF NOT EXISTS idx_service_customer_messages_unread ON service_customer_messages(customer_id,created_at) WHERE direction='inbound' AND read_at IS NULL");
+
+  await q(\`CREATE TABLE IF NOT EXISTS service_interaction_notes(
+    id BIGSERIAL PRIMARY KEY,
+    customer_id BIGINT REFERENCES service_customers(id) ON DELETE SET NULL,
+    first_name TEXT NOT NULL,
+    phone TEXT,
+    note TEXT NOT NULL,
+    customer_payment_proof_reference TEXT,
+    manufacturer_warranty_proof_reference TEXT,
+    follow_up_recommendation TEXT,
+    follow_up_due_at TIMESTAMPTZ,
+    follow_up_completed_at TIMESTAMPTZ,
+    created_by TEXT NOT NULL,
+    vega_request_id TEXT UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )\`);
+  await q('CREATE INDEX IF NOT EXISTS idx_service_interaction_notes_customer ON service_interaction_notes(customer_id,created_at DESC)');
+  await q('CREATE INDEX IF NOT EXISTS idx_service_interaction_notes_phone ON service_interaction_notes(phone,created_at DESC)');
+  await q('ALTER TABLE service_interaction_notes ADD COLUMN IF NOT EXISTS customer_payment_proof_reference TEXT');
+  await q('ALTER TABLE service_interaction_notes ADD COLUMN IF NOT EXISTS manufacturer_warranty_proof_reference TEXT');
   await q(`CREATE TABLE IF NOT EXISTS service_message_alert_settings(
     id INT PRIMARY KEY DEFAULT 1 CHECK(id=1),
     enabled BOOLEAN NOT NULL DEFAULT FALSE,
@@ -149,6 +170,102 @@ router.post('/service-messaging/alert-settings/test',auth,manager,async(req,res)
   if(!ok)return res.status(502).json({error:'Twilio could not send the test alert'});
   res.json({ok:true});
 }catch(e){res.status(500).json({error:e.message})}});
+
+router.get('/service-messaging/attention',auth,async(req,res)=>{try{
+  const role=String(req.user?.role||'').toLowerCase(),name=String(req.user?.name||req.user?.username||'');
+  if(!['admin','owner','manager','service_manager'].includes(role)&&!/^rick(?:$|\b)/i.test(name))return res.status(403).json({error:'Rick or service manager access required'});
+  await ensure();await ensureServiceCustomerEmails();
+  const [requests,texts,emails,unscheduled,parts,interactionFollowups]=await Promise.all([
+    q(\`SELECT r.id,r.customer_id,concat_ws(' ',c.first_name,c.last_name) customer_name,c.phone,c.email,
+      r.complaint,r.status,r.created_at,r.updated_at,r.manager_note,r.work_order_id,w.work_order_number,w.status work_order_status,w.scheduled_start,
+      NULLIF(GREATEST(COALESCE((SELECT MAX(m.created_at) FROM service_customer_messages m WHERE m.customer_id=c.id AND m.direction='outbound' AND m.created_at>=r.created_at),'-infinity'::timestamptz),
+               COALESCE((SELECT MAX(e.created_at) FROM service_customer_emails e WHERE e.customer_id=c.id AND e.direction='outbound' AND e.created_at>=r.created_at),'-infinity'::timestamptz)),'-infinity'::timestamptz) last_staff_contact_at
+      FROM service_requests r JOIN service_customers c ON c.id=r.customer_id
+      LEFT JOIN service_work_orders w ON w.id=r.work_order_id
+      WHERE lower(coalesce(r.status,'')) NOT IN ('completed','cancelled','canceled','closed','fulfilled')
+        AND (r.work_order_id IS NULL OR w.scheduled_start IS NULL)
+      ORDER BY r.created_at ASC LIMIT 150\`),
+    q(\`WITH latest AS (
+      SELECT DISTINCT ON (customer_id) id,customer_id,body,direction,status,created_at
+      FROM service_customer_messages WHERE customer_id IS NOT NULL AND direction='inbound' ORDER BY customer_id,created_at DESC,id DESC
+    ), unread AS (
+      SELECT customer_id,COUNT(*)::int unread_count FROM service_customer_messages
+      WHERE customer_id IS NOT NULL AND direction='inbound' AND read_at IS NULL GROUP BY customer_id
+    )
+    SELECT l.customer_id,concat_ws(' ',c.first_name,c.last_name) customer_name,c.phone,c.email,
+      l.body latest_message,l.direction latest_direction,l.status latest_status,l.created_at latest_at,coalesce(u.unread_count,0)::int unread_count
+    FROM latest l JOIN service_customers c ON c.id=l.customer_id LEFT JOIN unread u ON u.customer_id=l.customer_id
+    WHERE NOT EXISTS (SELECT 1 FROM service_customer_messages o WHERE o.customer_id=l.customer_id AND o.direction='outbound' AND (o.created_at,o.id)>(l.created_at,l.id))
+    ORDER BY l.created_at ASC LIMIT 150\`),
+    q(\`WITH latest AS (
+      SELECT DISTINCT ON (customer_id) id,customer_id,subject,body,direction,status,created_at
+      FROM service_customer_emails WHERE direction='inbound' ORDER BY customer_id,created_at DESC,id DESC
+    ), unread AS (
+      SELECT customer_id,COUNT(*)::int unread_count FROM service_customer_emails
+      WHERE direction='inbound' AND read_at IS NULL GROUP BY customer_id
+    )
+    SELECT l.customer_id,concat_ws(' ',c.first_name,c.last_name) customer_name,c.phone,c.email,
+      l.subject,l.body latest_message,l.direction latest_direction,l.status latest_status,l.created_at latest_at,coalesce(u.unread_count,0)::int unread_count
+    FROM latest l JOIN service_customers c ON c.id=l.customer_id LEFT JOIN unread u ON u.customer_id=l.customer_id
+    WHERE NOT EXISTS (SELECT 1 FROM service_customer_emails o WHERE o.customer_id=l.customer_id AND o.direction='outbound' AND (o.created_at,o.id)>(l.created_at,l.id))
+    ORDER BY l.created_at ASC LIMIT 150\`),
+    q(\`SELECT w.id,w.work_order_number,w.customer_id,concat_ws(' ',c.first_name,c.last_name) customer_name,c.phone,c.email,
+      w.job_type,w.status,w.priority,w.complaint,w.created_at,w.assigned_to,w.assigned_team,e.brand,e.model,e.serial_number
+      FROM service_work_orders w JOIN service_customers c ON c.id=w.customer_id
+      LEFT JOIN service_equipment e ON e.id=w.equipment_id
+      WHERE w.scheduled_start IS NULL AND lower(coalesce(w.status,'')) NOT IN ('completed','cancelled','canceled','closed','done')
+      ORDER BY w.created_at ASC LIMIT 150\`),
+    q(\`SELECT pr.id,pr.work_order_id,w.work_order_number,concat_ws(' ',c.first_name,c.last_name) customer_name,
+      p.description,p.supplier,p.supplier_part_number,p.manufacturer_part_number,pr.requested_quantity,pr.status,pr.notes,pr.requested_by,pr.created_at
+      FROM service_part_requests pr JOIN service_parts p ON p.id=pr.part_id
+      JOIN service_work_orders w ON w.id=pr.work_order_id JOIN service_customers c ON c.id=w.customer_id
+      WHERE lower(pr.status) IN ('requested','approved') ORDER BY pr.created_at ASC LIMIT 150\`)
+,q(\`SELECT id,customer_id,first_name,phone,note,follow_up_recommendation,follow_up_due_at,created_by,created_at
+      FROM service_interaction_notes WHERE follow_up_due_at IS NOT NULL AND follow_up_completed_at IS NULL
+      ORDER BY follow_up_due_at ASC LIMIT 150\`)  ]);
+  const contactDue=requests.rows.map(x=>({...x,needs_contact:!x.last_staff_contact_at}));
+  res.set('Cache-Control','no-store').json({as_of:new Date().toISOString(),service_requests:contactDue,unanswered_texts:texts.rows,unanswered_emails:emails.rows,unscheduled_work_orders:unscheduled.rows,parts_needing_order:parts.rows,interaction_followups:interactionFollowups.rows});
+}catch(e){res.status(500).json({error:e.message})}});
+
+
+router.get('/service-messaging/interaction-notes',auth,async(req,res)=>{try{
+  const term=clean(req.query.q)||'',customerId=clean(req.query.customer_id)||'';
+  const rows=(await q(\`SELECT id,customer_id,first_name,phone,note,customer_payment_proof_reference,manufacturer_warranty_proof_reference,follow_up_recommendation,follow_up_due_at,follow_up_completed_at,created_by,created_at
+    FROM service_interaction_notes
+    WHERE ($1='' OR customer_id=$2::bigint OR phone ILIKE $3 OR lower(first_name) LIKE lower($4))
+    ORDER BY created_at DESC LIMIT 100\`,[term,customerId||null,'%'+term+'%','%'+term+'%'])).rows;
+  res.set('Cache-Control','no-store').json(rows);
+}catch(e){res.status(500).json({error:'Unable to read customer interaction notes'})}});
+router.post('/service-messaging/interaction-notes',auth,async(req,res)=>{try{
+  const b=req.body||{},customerId=b.customer_id==null||b.customer_id===''?null:Number(b.customer_id);
+  const firstName=clean(b.first_name)||'',phone=clean(b.phone)||'',note=clean(b.note)||'',follow=clean(b.follow_up_recommendation)||'';
+  const customerProof=clean(b.customer_payment_proof_reference)||'',manufacturerProof=clean(b.manufacturer_warranty_proof_reference)||'';
+  if(customerId!==null&&(!Number.isSafeInteger(customerId)||customerId<1))return res.status(400).json({error:'Invalid customer selection'});
+  if(note.length<3||note.length>12000)return res.status(400).json({error:'Conversation note must be between 3 and 12,000 characters'});
+  if(follow.length>1000)return res.status(400).json({error:'Follow-up recommendation is too long'});
+  if(customerProof.length>500||manufacturerProof.length>500)return res.status(400).json({error:'Payment proof reference is too long'});
+  if(!customerId&&(!firstName||phone.replace(/\D/g,'').length<7))return res.status(400).json({error:'For an unfiled contact, enter first name and a valid phone number'});
+  let customer=null;
+  if(customerId){
+    customer=(await q('SELECT id,first_name,last_name,phone FROM service_customers WHERE id=$1 AND active=true',[customerId])).rows[0];
+    if(!customer)return res.status(404).json({error:'Customer not found or inactive'});
+  }
+  const saved=(await q(\`INSERT INTO service_interaction_notes(customer_id,first_name,phone,note,customer_payment_proof_reference,manufacturer_warranty_proof_reference,follow_up_recommendation,follow_up_due_at,created_by,vega_request_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+    ON CONFLICT(vega_request_id) DO UPDATE SET vega_request_id=EXCLUDED.vega_request_id
+    RETURNING id,customer_id,first_name,phone,note,customer_payment_proof_reference,manufacturer_warranty_proof_reference,follow_up_recommendation,follow_up_due_at,follow_up_completed_at,created_by,created_at\`,
+    [customerId,customer?.first_name||firstName,customer?.phone||phone||null,note,customerProof||null,manufacturerProof||null,follow||null,b.follow_up_due_at||null,req.user?.name||req.user?.username||'HTFO Staff',String(req.get('x-vega-request-id')||'')||null])).rows[0];
+  res.status(201).json(saved);
+}catch(e){res.status(500).json({error:'Unable to save the interaction note'})}});
+
+router.post('/service-messaging/interaction-notes/:id/complete',auth,async(req,res)=>{try{
+  const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'Invalid note ID'});
+  const row=(await q(\`UPDATE service_interaction_notes SET follow_up_completed_at=NOW()
+    WHERE id=$1 AND follow_up_due_at IS NOT NULL AND follow_up_completed_at IS NULL
+    RETURNING id,follow_up_completed_at\`,[id])).rows[0];
+  if(!row)return res.status(404).json({error:'Open follow-up note not found'});
+  res.json(row);
+}catch(e){res.status(500).json({error:'Unable to update interaction follow-up'})}});
 
 router.get('/service-messaging/inbox',auth,async(req,res)=>{try{
   await ensure();

@@ -153,6 +153,37 @@ export async function initServiceDb(){
     CREATE INDEX IF NOT EXISTS idx_service_parts_mfg_no ON service_parts (manufacturer_part_number);
     CREATE INDEX IF NOT EXISTS idx_service_parts_desc ON service_parts USING gin (to_tsvector('english', description));
 
+    CREATE TABLE IF NOT EXISTS service_part_replacements (
+      id BIGSERIAL PRIMARY KEY,
+      original_part_id BIGINT NOT NULL REFERENCES service_parts(id) ON DELETE CASCADE,
+      replacement_part_id BIGINT NOT NULL REFERENCES service_parts(id) ON DELETE CASCADE,
+      relation_type TEXT NOT NULL CHECK (relation_type IN ('exact_equivalent','compatible_replacement')),
+      fit_notes TEXT NOT NULL,
+      evidence_type TEXT NOT NULL CHECK (evidence_type IN ('manufacturer','supplier','technician_verified','other')),
+      evidence_url TEXT,
+      verified_by TEXT NOT NULL,
+      verified_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CHECK (original_part_id <> replacement_part_id),
+      UNIQUE(original_part_id,replacement_part_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_service_part_replacements_original ON service_part_replacements(original_part_id,active);
+
+    CREATE TABLE IF NOT EXISTS service_part_availability_checks (
+      id BIGSERIAL PRIMARY KEY,
+      part_id BIGINT NOT NULL REFERENCES service_parts(id) ON DELETE CASCADE,
+      source TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('available','backordered','discontinued','unknown')),
+      expected_date DATE,
+      source_url TEXT,
+      notes TEXT,
+      checked_by TEXT NOT NULL,
+      checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_service_part_availability_latest ON service_part_availability_checks(part_id,checked_at DESC);
+
     CREATE TABLE IF NOT EXISTS service_issue_parts (
       id BIGSERIAL PRIMARY KEY,
       issue_key TEXT NOT NULL,

@@ -57,8 +57,15 @@ async function spaBalancePanel(host,query){
   if(!rows.length)container.append('No matching signed agreement visible. Check Sales CRM before scheduling.');
   for(const d of rows){
    const box=document.createElement('div');box.style.cssText='padding:12px 0;border-top:1px solid #ccdce6;margin-top:10px';
-   box.innerHTML='<b>Invoice #'+esc(d.invoice_number||d.id)+' · '+esc(d.name)+' · '+esc(d.model)+'</b> '+esc(d.date)+'<p>Balance '+money(d.balance/100)+' · '+(d.balance===0?'Paid in full':d.covered?'Covered by completed financing':d.due>0?'Collect '+money(d.due/100)+' before delivery scheduling':'Verify financing before scheduling')+'</p>';
+   const saleItems=[d.manufacturer_add_ons,d.cover_lift_model,d.step_model,d.accessories].filter(Boolean);
+   const saleDetails=[d.model,d.serial?'Serial '+d.serial:'',d.shell?'Shell '+d.shell:'',d.cabinet?'Cabinet '+d.cabinet:'',d.location?'Location '+d.location:'',...saleItems].filter(Boolean);
+   box.innerHTML='<b>Invoice #'+esc(d.invoice_number||d.id)+' · '+esc(d.name)+' · '+esc(d.model)+'</b> '+esc(d.date)+'<p>Balance '+money(d.balance/100)+' · '+(d.balance===0?'Paid in full':d.covered?'Covered by completed financing':d.due>0?'Collect '+money(d.due/100)+' before delivery scheduling':'Verify financing before scheduling')+'</p>'+ (saleDetails.length?'<p><b>Product and delivery items:</b> '+saleDetails.map(esc).join(' · ')+'</p>':'');
    container.append(box);
+   if($('#workDialog')?.open&&$('#workForm [name="job_type"]')?.value==='delivery'&&String($('#workDialog').dataset.customerId||'')===String(new URLSearchParams(query).get('customer')||'')){
+    const use=document.createElement('button');use.type='button';use.className='secondary';use.textContent='Add sale details to delivery notes';
+    use.onclick=()=>{const field=$('#workDescription');if(!field)return;const line=saleDetails.join(' · ');field.value=field.value.trim()?field.value.trim()+'\n'+line:line;field.focus();};
+    box.append(use);
+   }
    const view=document.createElement('button');
    view.type='button';view.className='secondary';view.textContent='View signed contract (PDF)';
    const original=view.cloneNode(false);
@@ -347,7 +354,7 @@ async function loadWorkPaymentGate(customerId){
 }
 
 function renderSelectedEquipment(){const e=workEquipmentRows.find(x=>String(x.id)===String($('#workEquipment').value));$('#selectedEquipmentSummary').textContent=e?`${e.equipment_type} · ${[e.brand,e.model].filter(Boolean).join(' ')} · Serial ${e.serial_number||'not recorded'}${e.warranty_expires?' · Warranty through '+e.warranty_expires:''}`:'No specific product selected.'}
-function selectWorkCustomer(c){workSelectedCustomerId=String(c.id);$('#workDialog').dataset.customerId=workSelectedCustomerId;$('#workCustomer').value=workSelectedCustomerId;$('#workSelectedCustomer').innerHTML=`<div class="item" style="background:white"><b>${esc(customerName(c))}</b><span>${esc(c.phone||'')} ${c.email?`· ${esc(c.email)}`:''}</span><span class="muted">${esc([c.street,c.city,c.state,c.zip].filter(Boolean).join(', '))}</span></div>`;$('#workCustomerMatches').innerHTML='';$('#workCustomerSearchStatus').textContent='Customer selected.';populateWorkEquipment(c.id,'');populateWorkCustomerOrders(c.id);loadWorkPaymentGate(c.id)}
+function selectWorkCustomer(c){workSelectedCustomerId=String(c.id);$('#workDialog').dataset.customerId=workSelectedCustomerId;$('#workCustomer').value=workSelectedCustomerId;$('#workSelectedCustomer').innerHTML=`<div class="item" style="background:white"><b>${esc(customerName(c))}</b><span>${esc(c.phone||'')} ${c.email?`· ${esc(c.email)}`:''}</span><span class="muted">${esc([c.street,c.city,c.state,c.zip].filter(Boolean).join(', '))}</span></div>`;$('#workCustomerMatches').innerHTML='';$('#workCustomerSearchStatus').textContent='Customer selected.';populateWorkEquipment(c.id,'');populateWorkCustomerOrders(c.id);const delivery=$('#workForm [name="job_type"]')?.value==='delivery';$('#workPaymentGate').hidden=delivery;if(!delivery)loadWorkPaymentGate(c.id)}
 function renderWorkCustomerOptions(rows,selected=''){workCustomerRows=rows;$('#workCustomerMatches').innerHTML=rows.map(c=>`<button type="button" class="item work-customer-row" data-work-customer="${c.id}" style="text-align:left;color:inherit;background:white"><b>${esc(customerName(c))}</b><span>${esc(c.phone||'')} ${c.email?`· ${esc(c.email)}`:''}</span><span class="muted">${esc([c.street,c.city,c.state,c.zip].filter(Boolean).join(', '))}</span></button>`).join('');$('#workCustomerSearchStatus').textContent=rows.length?`${rows.length} customer${rows.length===1?'':'s'} found — click the customer below.`:'No customers found.';$$('[data-work-customer]').forEach(b=>b.onclick=()=>{const c=workCustomerRows.find(x=>String(x.id)===String(b.dataset.workCustomer));if(c)selectWorkCustomer(c)});if(selected){const c=rows.find(x=>String(x.id)===String(selected));if(c)selectWorkCustomer(c)}}
 async function searchWorkCustomers(term,selected=''){const q=String(term||'').trim();if(!q&&selected){const x=await api('/customers/'+selected);renderWorkCustomerOptions([x.customer],selected);return}if(!q){renderWorkCustomerOptions([],'');$('#workCustomerSearchStatus').textContent='Type a name, phone, email or address.';return}$('#workCustomerSearchStatus').textContent='Searching…';const rows=await api('/customers?q='+encodeURIComponent(q));renderWorkCustomerOptions(rows.slice(0,50),selected)}
 $('#workCustomerSearch').oninput=()=>{clearTimeout(workCustomerSearchTimer);workCustomerSearchTimer=setTimeout(()=>searchWorkCustomers($('#workCustomerSearch').value,''),200)};
@@ -363,8 +370,8 @@ async function loadWorkDispatchResources(){
     if(current&&workDispatchResources.some(r=>r.name===current))sel.value=current;
   }catch(e){console.warn('Unable to load dispatch resources',e)}
 }
-async function openWorkDialog(customerId='',equipmentId='',jobType='service'){if(String(currentServiceUser?.role||'').toLowerCase()==='sales'){alert('Sales users can view service and delivery information but cannot schedule jobs.');return;}$('#workForm').reset();$('#workSaveStatus').textContent='';if($('#workPaymentGate'))$('#workPaymentGate').hidden=true;if($('#workPaymentLinkBox'))$('#workPaymentLinkBox').innerHTML='';workSelectedCustomerId=customerId?String(customerId):'';$('#workDialog').dataset.customerId=workSelectedCustomerId;$('#workCustomer').value=workSelectedCustomerId;$('#workSpaBalances')?.replaceChildren();$('#workSelectedCustomer').innerHTML='';$('#workCustomerMatches').innerHTML='';$('#workCustomerSearch').value='';await searchWorkCustomers('',customerId);if(customerId)await populateWorkEquipment(customerId,equipmentId);if(customerId)await populateWorkCustomerOrders(customerId);const type=$('#workForm [name="job_type"]');type.value=jobType==='delivery'?'delivery':'service';const delivery=type.value==='delivery';$('#workDialogTitle').textContent=delivery?'Schedule Delivery':'New Service Call';$('#workDescriptionLabel').textContent=delivery?'Delivery notes / items':'Customer complaint';$('#workDescription').placeholder=delivery?'Spa/model, accessories, access notes, special delivery instructions…':'Describe the service issue…';const assigned=$('#workForm [name="assigned_to"]');await loadWorkDispatchResources();if(delivery)assigned.value='Delivery';$('#saveWork').textContent=delivery?'Schedule Delivery':'Create Service Work Order';$('#workDialog').showModal()}
-$('#newWorkOrderBtn').onclick=()=>openWorkDialog('','','service');const newDeliveryBtn=$('#newDeliveryBtn');if(newDeliveryBtn)newDeliveryBtn.onclick=()=>openWorkDialog('','','delivery');const orderLinkLabel=$('#workOrderLinkLabel');if(orderLinkLabel)orderLinkLabel.hidden=false;const jobTypeSelect=$('#workForm [name="job_type"]');if(jobTypeSelect)jobTypeSelect.onchange=()=>{const delivery=jobTypeSelect.value==='delivery';$('#workDialogTitle').textContent=delivery?'Schedule Delivery':'New Service Call';$('#workDescriptionLabel').textContent=delivery?'Delivery notes / items':'Customer complaint';$('#saveWork').textContent=delivery?'Schedule Delivery':'Create Service Work Order';if(delivery)$('#workForm [name="assigned_to"]').value='Delivery';else if($('#workForm [name="assigned_to"]').value==='Delivery')$('#workForm [name="assigned_to"]').value=''};
+async function openWorkDialog(customerId='',equipmentId='',jobType='service'){if(String(currentServiceUser?.role||'').toLowerCase()==='sales'){alert('Sales users can view service and delivery information but cannot schedule jobs.');return;}$('#workForm').reset();const type=$('#workForm [name="job_type"]');type.value=jobType==='delivery'?'delivery':'service';$('#workSaveStatus').textContent='';if($('#workPaymentGate'))$('#workPaymentGate').hidden=type.value==='delivery';if($('#workPaymentLinkBox'))$('#workPaymentLinkBox').innerHTML='';workSelectedCustomerId=customerId?String(customerId):'';$('#workDialog').dataset.customerId=workSelectedCustomerId;$('#workCustomer').value=workSelectedCustomerId;$('#workSpaBalances')?.replaceChildren();$('#workSelectedCustomer').innerHTML='';$('#workCustomerMatches').innerHTML='';$('#workCustomerSearch').value='';await searchWorkCustomers('',customerId);if(customerId)await populateWorkEquipment(customerId,equipmentId);if(customerId)await populateWorkCustomerOrders(customerId);const delivery=type.value==='delivery';$('#workDialogTitle').textContent=delivery?'Schedule Delivery':'New Service Call';$('#workDescriptionLabel').textContent=delivery?'Delivery notes / items':'Customer complaint';$('#workDescription').placeholder=delivery?'Spa/model, accessories, access notes, special delivery instructions…':'Describe the service issue…';const assigned=$('#workForm [name="assigned_to"]');await loadWorkDispatchResources();if(delivery)assigned.value='Delivery';$('#saveWork').textContent=delivery?'Schedule Delivery':'Create Service Work Order';$('#workDialog').showModal()}
+$('#newWorkOrderBtn').onclick=()=>openWorkDialog('','','service');const newDeliveryBtn=$('#newDeliveryBtn');if(newDeliveryBtn)newDeliveryBtn.onclick=()=>openWorkDialog('','','delivery');const orderLinkLabel=$('#workOrderLinkLabel');if(orderLinkLabel)orderLinkLabel.hidden=false;const jobTypeSelect=$('#workForm [name="job_type"]');if(jobTypeSelect)jobTypeSelect.onchange=()=>{const delivery=jobTypeSelect.value==='delivery';$('#workDialogTitle').textContent=delivery?'Schedule Delivery':'New Service Call';$('#workDescriptionLabel').textContent=delivery?'Delivery notes / items':'Customer complaint';$('#saveWork').textContent=delivery?'Schedule Delivery':'Create Service Work Order';$('#workPaymentGate').hidden=delivery||!workSelectedCustomerId;if(delivery)$('#workForm [name="assigned_to"]').value='Delivery';else{if($('#workForm [name="assigned_to"]').value==='Delivery')$('#workForm [name="assigned_to"]').value='';if(workSelectedCustomerId)loadWorkPaymentGate(workSelectedCustomerId)}};
 
 const workSendCardAuth=$('#workSendCardAuth');
 if(workSendCardAuth)workSendCardAuth.onclick=async()=>{
@@ -490,3 +497,169 @@ const refreshReceivablesBtn=$('#refreshReceivables');if(refreshReceivablesBtn)re
 const refreshServiceInboxBtn=$('#refreshServiceInbox');if(refreshServiceInboxBtn)refreshServiceInboxBtn.onclick=()=>refreshServiceInbox(true);
 setInterval(()=>{if(token&&$('#app')&&!$('#app').hidden)refreshServiceInbox(false).catch(()=>{})},15000);
 boot();
+
+let vincentServiceGuide=false,vincentServiceVoice=false,vincentServiceCompleted=false,vincentServiceCustomerId='';
+const vincentServicePrompts={
+  0:'STEP 1 · Find and select the customer who needs service.',
+  1:'STEP 2 · Card authorization. Choose text or email, then tap Create & Send Card Authorization Link. The customer must complete the secure form before a service call can be scheduled.',
+  2:'STEP 3 · Record the customer’s description of the problem in Customer Complaint. Type it while you speak with them, or use the optional dictation button.',
+  3:'STEP 4 · Choose a service date and time, assign the technician, and confirm equipment, priority, and warranty. Vincent will recheck authorization before saving.',
+  4:'Waiting for authorization. You can finish entering the complaint and appointment details, but the CRM will not schedule the service call until the customer completes the card form or a manager approves cash/check.'
+};
+function vincentServiceSay(text){
+  if(!vincentServiceVoice||!('speechSynthesis' in window))return;
+  window.speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text);u.lang='en-US';u.rate=.96;window.speechSynthesis.speak(u);
+}
+function vincentServiceStage(n,text){
+  const panel=$('#vincentServiceGuide');if(!panel)return;
+  panel.dataset.stage=String(n);
+  const labels=['Find customer','Card authorization','Problem description','Schedule service','Authorization pending'];
+  $('#vincentServiceGuideStep').textContent=n===4?'WAITING · '+labels[n]:'STEP '+(n+1)+' OF 4 · '+labels[n];
+  $('#vincentServiceGuideStatus').textContent=text||vincentServicePrompts[n];
+  const corner=$('#vincentCornerStep');if(corner)corner.textContent=text||vincentServicePrompts[n];
+  const next=$('#vincentServiceGuideNext');
+  next.hidden=n===0||n===4;
+  next.textContent=n===1?'NEXT · ENTER PROBLEM':n===2?'NEXT · SCHEDULE':n===3?'CHECK AUTHORIZATION':'NEXT';
+  vincentServiceSay($('#vincentServiceGuideStatus').textContent);
+}
+async function vincentCheckServicePayment(){
+  if(!vincentServiceCustomerId)throw Error('Select the customer first.');
+  const result=await api('/customers/'+vincentServiceCustomerId+'/payment-method');
+  return String(result.payment?.status||'needed');
+}
+async function vincentCustomerPicked(customer){
+  if(!vincentServiceGuide||!customer)return;
+  vincentServiceCustomerId=String(customer.id);
+  try{
+    const state=await vincentCheckServicePayment();
+    if(state==='card_on_file')vincentServiceStage(1,'A card is already on file, so no form is needed. Continue to the customer’s problem description.');
+    else if(state==='cash_check_approved')vincentServiceStage(1,'Cash/check has manager approval, so no card form is needed. Continue to the customer’s problem description.');
+    else vincentServiceStage(1);
+  }catch(e){vincentServiceStage(1,'Customer selected. Payment status could not be checked. Choose text or email and send the form, then check authorization before scheduling.')}
+}
+function startVincentServiceCall(){
+  vincentServiceGuide=true;vincentServiceVoice=false;vincentServiceCustomerId='';
+  openWorkDialog('','','service').then(()=>{
+    let panel=$('#vincentServiceGuide');
+    if(!panel){
+      panel=document.createElement('section');panel.id='vincentServiceGuide';panel.className='vincent-service-guide';
+      panel.innerHTML='<div class="row between wrap"><b id="vincentServiceGuideStep"></b><div class="row wrap"><button type="button" class="secondary" id="vincentServiceVoice">Optional voice prompts: off</button><button type="button" class="secondary" id="vincentServiceRepeat">Repeat</button></div></div><p id="vincentServiceGuideStatus"></p><div class="row wrap"><button type="button" class="secondary" id="vincentServiceCheckAuth">Check authorization</button><button type="button" class="secondary" id="vincentServiceGuideNext" hidden>Next</button></div><p class="muted">The customer’s card details stay with the secure payment provider. Vincent never asks Rick to take or enter card numbers.</p>';
+      $('#workDialogTitle').after(panel);
+      $('#vincentServiceVoice').onclick=()=>{
+        if(!('speechSynthesis' in window)){alert('Spoken prompts are not supported in this browser. The on-screen guide remains available.');return}
+        vincentServiceVoice=!vincentServiceVoice;
+        $('#vincentServiceVoice').textContent=vincentServiceVoice?'Optional voice prompts: on':'Optional voice prompts: off';
+        if(vincentServiceVoice)vincentServiceSay($('#vincentServiceGuideStatus').textContent);
+        else window.speechSynthesis.cancel();
+      };
+      $('#vincentServiceRepeat').onclick=()=>vincentServiceSay($('#vincentServiceGuideStatus').textContent);
+      $('#vincentServiceCheckAuth').onclick=async()=>{
+        try{
+          const state=await vincentCheckServicePayment();
+          if(state==='card_on_file')vincentServiceStage(2,'Card authorization is complete. Now enter the customer’s problem description.');
+          else if(state==='cash_check_approved')vincentServiceStage(2,'Cash/check has manager approval. Now enter the customer’s problem description.');
+          else vincentServiceStage(4);
+        }catch(e){vincentServiceStage(4,'Could not check authorization: '+e.message)}
+      };
+      $('#vincentServiceGuideNext').onclick=async()=>{
+        const stage=Number(panel.dataset.stage||0);
+        if(stage===1){vincentServiceStage(2);$('#workDescription').focus()}
+        else if(stage===2){vincentServiceStage(3);$('#workForm [name="scheduled_start"]').focus()}
+        else if(stage===3){
+          try{const state=await vincentCheckServicePayment();if(state==='card_on_file'||state==='cash_check_approved')vincentServiceStage(3,'Authorization is secured. Confirm the appointment details, then tap Create Service Work Order.');else vincentServiceStage(4)}
+          catch(e){vincentServiceStage(4,'Could not check authorization: '+e.message)}
+        }else if(stage===4)$('#vincentServiceCheckAuth').click();
+      };
+    }
+    panel.hidden=false;
+    $('#workForm [name="job_type"]').value='service';
+    $('#workDescriptionLabel').textContent='Customer complaint';
+    $('#workDescription').placeholder='Type the customer’s description of the problem…';
+    vincentServiceStage(0);$('#workCustomerSearch').focus();
+  }).catch(e=>alert('Vincent could not open the service call: '+e.message));
+}
+function dictateVincentComplaint(){
+  const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!Recognition){alert('Browser dictation is unavailable. Tap the microphone on the iPad keyboard to dictate.');return}
+  if(!sessionStorage.getItem('vincentServiceDictationNotice')){
+    if(!confirm('Browser voice dictation may process audio outside HTFO. Continue?'))return;
+    sessionStorage.setItem('vincentServiceDictationNotice','1');
+  }
+  const target=$('#workDescription'),button=$('#vincentDictateComplaint'),rec=new Recognition();
+  rec.lang='en-US';rec.interimResults=false;rec.maxAlternatives=1;button.disabled=true;button.textContent='Listening…';
+  rec.onresult=e=>{const heard=e.results?.[0]?.[0]?.transcript?.trim()||'';if(heard)target.value=target.value.trim()?target.value.trim()+' '+heard:heard;target.dispatchEvent(new Event('input',{bubbles:true}))};
+  rec.onerror=e=>{if(e.error!=='no-speech'&&e.error!=='aborted')alert('Dictation could not start: '+e.error+'. Use the keyboard microphone instead.')};
+  rec.onend=()=>{button.disabled=false;button.textContent='🎙 Dictate customer problem'};
+  try{rec.start()}catch{button.disabled=false;button.textContent='🎙 Dictate customer problem';alert('Dictation could not start. Use the keyboard microphone.')}
+}
+(function initVincentServiceCall(){
+  if($('#vincentServiceCallBtn'))$('#vincentServiceCallBtn').onclick=startVincentServiceCall;
+  if($('#vincentDictateComplaint'))$('#vincentDictateComplaint').onclick=dictateVincentComplaint;
+  const originalSelect=selectWorkCustomer;
+  selectWorkCustomer=function(customer){originalSelect(customer);vincentCustomerPicked(customer)};
+  const channel=$('#workCardAuthDeliveryChannel');
+  if(channel)channel.addEventListener('change',()=>{if(vincentServiceGuide)vincentServiceSay(channel.value==='sms'?'Text selected. Tap Create and Send Card Authorization Link to send the secure form by text.':'Email selected. Tap Create and Send Card Authorization Link to send the secure form by email.')});
+  const sender=$('#workSendCardAuth');
+  if(sender&&sender.onclick){
+    const send=sender.onclick;
+    sender.onclick=async function(event){
+      await send.call(this,event);
+      if(!vincentServiceGuide)return;
+      const result=$('#workPaymentLinkBox')?.textContent||'';
+      if(/submitted successfully|accepted by provider/i.test(result))vincentServiceStage(2,'The authorization form was submitted by '+($('#workCardAuthDeliveryChannel').value==='sms'?'text':'email')+'. While the customer completes it, enter the problem and requested appointment details. Scheduling remains blocked until authorization is complete.');
+      else vincentServiceStage(1,'The system has not confirmed that the authorization form was sent. Review the status above.');
+    };
+  }
+  const save=$('#saveWork');
+  if(save&&save.onclick){
+    const originalSave=save.onclick;
+    save.onclick=async function(event){
+      if(vincentServiceGuide){
+        try{
+          const state=await vincentCheckServicePayment();
+          if(state!=='card_on_file'&&state!=='cash_check_approved'){
+            event.preventDefault();vincentServiceStage(4);
+            alert('Service call not scheduled. The customer must complete card authorization, or a manager must approve cash/check.');return;
+          }
+        }catch{
+          event.preventDefault();vincentServiceStage(4,'Authorization could not be verified. Nothing was scheduled. Check payment status and try again.');
+          alert('Service call not scheduled because authorization could not be verified.');return;
+        }
+      }
+      await originalSave.call(this,event);
+      const status=$('#workSaveStatus')?.textContent||'';
+      if(vincentServiceGuide&&/scheduled successfully/i.test(status)){
+        vincentServiceCompleted=true;
+        vincentServiceSay('Service call scheduled. '+status.replace(/·/g,'. '));
+        vincentServiceGuide=false;
+      }
+    };
+  }
+  $('#workDialog')?.addEventListener('close',()=>{
+    vincentServiceGuide=false;vincentServiceCustomerId='';
+    if('speechSynthesis' in window&&!vincentServiceCompleted)window.speechSynthesis.cancel();
+    vincentServiceCompleted=false;
+    if($('#vincentServiceGuide'))$('#vincentServiceGuide').hidden=true;
+  });
+})();
+
+function mountVincentCorner(){
+  if($('#vincentCornerToggle'))return;
+  const root=document.createElement('aside');root.className='vincent-corner';root.hidden=Boolean($('#app')?.hidden);
+  root.innerHTML='<section class="vincent-corner-panel" id="vincentCornerPanel" hidden aria-label="Vincent service help"><div class="row between"><b>Vincent · Service guide</b><button type="button" class="secondary" id="vincentCornerClose" aria-label="Close Vincent help">×</button></div><p id="vincentCornerStep">I can guide the next service call step by step.</p><button type="button" class="primary" id="vincentCornerStart">Start a service call</button><p class="muted">You can type while you talk with the customer. Dictation and spoken prompts are optional.</p></section><button type="button" class="vincent-corner-toggle" id="vincentCornerToggle" aria-expanded="false" aria-controls="vincentCornerPanel"><span class="vincent-corner-v" aria-hidden="true">V</span><span>Vincent</span></button>';
+  document.body.append(root);
+  const panel=$('#vincentCornerPanel'),toggle=$('#vincentCornerToggle');
+  toggle.onclick=()=>{const open=panel.hidden;panel.hidden=!open;toggle.setAttribute('aria-expanded',String(open));if(open&&vincentServiceGuide)$('#vincentCornerStep').textContent=$('#vincentServiceGuideStatus')?.textContent||'Continue with the current service step.'};
+  $('#vincentCornerClose').onclick=()=>{panel.hidden=true;toggle.setAttribute('aria-expanded','false')};
+  $('#vincentCornerStart').onclick=()=>{if($('#workDialog')?.open){alert('Finish or close the current service form before starting another.');return}panel.hidden=true;toggle.setAttribute('aria-expanded','false');startVincentServiceCall()};
+}
+mountVincentCorner();
+const vincentWorkDialog=$('#workDialog');
+vincentWorkDialog?.addEventListener('close',()=>{const root=$('#vincentCornerToggle')?.closest('.vincent-corner');if(root)root.hidden=Boolean($('#app')?.hidden)});
+const vincentOriginalOpenWorkDialog=openWorkDialog;
+openWorkDialog=async function(...args){const root=$('#vincentCornerToggle')?.closest('.vincent-corner');if(root)root.hidden=true;try{return await vincentOriginalOpenWorkDialog(...args)}catch(e){if(root)root.hidden=Boolean($('#app')?.hidden);throw e}};
+const vincentOriginalShowApp=showApp;
+showApp=function(...args){vincentOriginalShowApp(...args);const root=$('#vincentCornerToggle')?.closest('.vincent-corner');if(root)root.hidden=false};
+const vincentOriginalLogout=logout;
+logout=function(...args){vincentOriginalLogout(...args);const root=$('#vincentCornerToggle')?.closest('.vincent-corner');if(root)root.hidden=true};

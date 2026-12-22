@@ -33,6 +33,88 @@ router.get('/parts',auth,async(req,res)=>{
   const rows=[];for(const p of r.rows){const row={...p,calculated_sell_price:await sellPrice(p)};if(!canSeeCost){delete row.cost;delete row.list_price;delete row.sell_price;}rows.push(row)}res.json(rows);
 });
 
+router.get('/parts/knowledge',auth,async(req,res)=>{
+  const term=clean(req.query.q)||'';
+  if(!term)return res.status(400).json({error:'Enter a part number or search description.'});
+  const pattern='%'+term+'%';
+  const found=await q(`SELECT p.*,
+    CASE WHEN lower(coalesce(p.manufacturer_part_number,''))=lower($1)
+       OR lower(coalesce(p.supplier_part_number,''))=lower($1)
+      THEN 'exact_part_number' ELSE 'catalog_match' END AS match_reason
+    FROM service_parts p
+    WHERE p.active=true AND (
+      lower(coalesce(p.manufacturer_part_number,''))=lower($1)
+      OR lower(coalesce(p.supplier_part_number,''))=lower($1)
+      OR p.manufacturer_part_number ILIKE $2
+      OR p.supplier_part_number ILIKE $2
+      OR p.description ILIKE $2
+      OR p.brand ILIKE $2
+    )
+    ORDER BY CASE WHEN lower(coalesce(p.manufacturer_part_number,''))=lower($1)
+      OR lower(coalesce(p.supplier_part_number,''))=lower($1) THEN 0 ELSE 1 END,p.description
+    LIMIT 25`,[term,pattern]);
+  const ids=found.rows.map(p=>p.id);
+  let replacements=[];
+  if(ids.length){
+    replacements=(await q(`SELECT r.original_part_id,r.replacement_part_id,r.relation_type,r.fit_notes,
+      r.evidence_type,r.evidence_url,r.verified_by,r.verified_at,
+      p.supplier,p.supplier_part_number,p.manufacturer_part_number,p.description,p.brand,p.category,p.supplier_url,
+      a.source AS availability_source,a.status AS availability_status,a.expected_date AS availability_expected_date,
+      a.source_url AS availability_source_url,a.notes AS availability_notes,a.checked_at AS availability_checked_at
+      FROM service_part_replacements r
+      JOIN service_parts p ON p.id=r.replacement_part_id AND p.active=true
+      LEFT JOIN LATERAL (
+        SELECT source,status,expected_date,source_url,notes,checked_at
+        FROM service_part_availability_checks
+        WHERE part_id=p.id ORDER BY checked_at DESC LIMIT 1
+      ) a ON true
+      WHERE r.active=true AND r.original_part_id=ANY($1::bigint[])
+      ORDER BY r.verified_at DESC,p.description`,[ids])).rows;
+  }
+  const canSeeCost=['admin','owner','manager','service_manager'].includes(String(req.user?.role||'').toLowerCase());
+  const rows=found.rows.map(part=>{
+    const row={...part,replacements:replacements.filter(x=>String(x.original_part_id)===String(part.id))};
+    if(!canSeeCost){delete row.cost;delete row.list_price;delete row.sell_price}
+    for(const candidate of row.replacements)if(!canSeeCost){delete candidate.cost;delete candidate.list_price;delete candidate.sell_price}
+    return row;
+  });
+  res.json({query:term,internal_only:true,results:rows,has_exact:rows.some(x=>x.match_reason==='exact_part_number')});
+});
+
+router.post('/parts/knowledge/replacements',auth,manager,async(req,res)=>{
+  const b=req.body||{},originalId=Number(b.original_part_id),replacementId=Number(b.replacement_part_id);
+  const relation=clean(b.relation_type),notes=clean(b.fit_notes),evidence=clean(b.evidence_type),url=clean(b.evidence_url);
+  if(!Number.isSafeInteger(originalId)||originalId<1||!Number.isSafeInteger(replacementId)||replacementId<1||originalId===replacementId)return res.status(400).json({error:'Choose two different catalog parts.'});
+  if(!['exact_equivalent','compatible_replacement'].includes(relation))return res.status(400).json({error:'Choose exact equivalent or compatible replacement.'});
+  if(!notes)return res.status(400).json({error:'Add fit or compatibility notes before saving.'});
+  if(!['manufacturer','supplier','technician_verified','other'].includes(evidence))return res.status(400).json({error:'Choose the evidence source type.'});
+  if(url&&!/^https?:\/\//i.test(url))return res.status(400).json({error:'Source link must use http or https.'});
+  const exists=await q('SELECT count(*)::int AS n FROM service_parts WHERE id=ANY($1::bigint[]) AND active=true',[[originalId,replacementId]]);
+  if(Number(exists.rows[0]?.n)!==2)return res.status(404).json({error:'Both active parts must exist in the catalog.'});
+  const r=await q(`INSERT INTO service_part_replacements(original_part_id,replacement_part_id,relation_type,fit_notes,evidence_type,evidence_url,verified_by)
+    VALUES($1,$2,$3,$4,$5,$6,$7)
+    ON CONFLICT(original_part_id,replacement_part_id) DO UPDATE SET relation_type=EXCLUDED.relation_type,
+      fit_notes=EXCLUDED.fit_notes,evidence_type=EXCLUDED.evidence_type,evidence_url=EXCLUDED.evidence_url,
+      verified_by=EXCLUDED.verified_by,verified_at=NOW(),active=true,updated_at=NOW()
+    RETURNING *`,[originalId,replacementId,relation,notes.slice(0,2000),evidence,url,req.user?.name||req.user?.username||'HTFO staff']);
+  res.status(201).json(r.rows[0]);
+});
+
+router.post('/parts/knowledge/availability',auth,manager,async(req,res)=>{
+  const b=req.body||{},partId=Number(b.part_id),source=clean(b.source),status=clean(b.status),url=clean(b.source_url),notes=clean(b.notes);
+  const expected=clean(b.expected_date);
+  if(!Number.isSafeInteger(partId)||partId<1)return res.status(400).json({error:'Choose a catalog part.'});
+  if(!source)return res.status(400).json({error:'Enter the supplier or source checked.'});
+  if(!['available','backordered','discontinued','unknown'].includes(status))return res.status(400).json({error:'Choose a valid availability status.'});
+  if(expected&&!/^\d{4}-\d{2}-\d{2}$/.test(expected))return res.status(400).json({error:'Expected date must use YYYY-MM-DD.'});
+  if(url&&!/^https?:\/\//i.test(url))return res.status(400).json({error:'Source link must use http or https.'});
+  const exists=await q('SELECT id FROM service_parts WHERE id=$1 AND active=true',[partId]);
+  if(!exists.rowCount)return res.status(404).json({error:'Active catalog part not found.'});
+  const r=await q(`INSERT INTO service_part_availability_checks(part_id,source,status,expected_date,source_url,notes,checked_by)
+    VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,[partId,source.slice(0,160),status,expected||null,url,notes?.slice(0,2000)||null,req.user?.name||req.user?.username||'HTFO staff']);
+  res.status(201).json(r.rows[0]);
+});
+
 router.post('/parts/import',auth,manager,async(req,res)=>{
   const rows=Array.isArray(req.body?.rows)?req.body.rows:[];let inserted=0,updated=0;
   for(const b of rows){

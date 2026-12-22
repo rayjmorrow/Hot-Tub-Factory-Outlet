@@ -3,6 +3,7 @@ import mms,{initMms,processMms} from './mms.js';
 import {ensure as ensureServiceMessages} from './service-messaging-routes.js';
 import {ensureSmsTable} from './crm-routes.js';
 import 'dotenv/config';
+import vegaAuth from './vega-auth.js';
 import express from 'express';
 import cors from 'cors';
 import jwt from 'jsonwebtoken';
@@ -105,6 +106,9 @@ setInterval(()=>{const cutoff=Date.now()-15*60*1000;for(const [k,v] of loginAtte
 
 app.get('/health',(req,res)=>res.json({ok:true,servicePortal:true,crm:true,liveWebsiteLeads:true,parts:true,quickSpaParts:true,estimates:true,tripCharges:true,warrantyReceivables:true,dispatchCalendar:true,fieldService:true,fieldPayments:true,cardOnFile:true,paymentAuthorization:true,paymentSchedulingGuard:true,operationsViews:true,publicServiceIntake:true,staffAdmin:true,auditTrail:true,customerValueHistory:true,invoiceLineItems:true,controlledDiscounts:true,customerOrders:true,autoShipManagement:true,orderPricebook:true,presetDiscountCodes:true,roleControlledOrderPricing:true,partsMargin50:true,diagnosticRepairWaiver:true,singleServiceOperationsLocation:true,protectedPortal:true,tenancyFoundation:true,secureCustomerImportStaging:true,customerPrivacyControls:true,customerProfileEditing:true,equipmentProfileEditing:true,workOrderDetailAndDelete:true,fulfillment:true,autoshipFulfillment:true,inventoryReservations:process.env.HTFO_INVENTORY_LIVE_RESERVATIONS==='true',pirateShipExport:true}));
 app.get('/ready',async(req,res)=>{try{await q('SELECT 1');res.json({ok:true,database:true})}catch(e){res.status(503).json({ok:false,database:false,error:'Database unavailable'})}});
+
+// VEGA receives short-lived employee-scoped CRM sessions through a separate read-only gateway.
+app.use(vegaAuth);
 
 // Cashier permissions belong to the employee, never the physical workstation.
 // Existing service and sales endpoints predate this role and must not be exposed to it.
