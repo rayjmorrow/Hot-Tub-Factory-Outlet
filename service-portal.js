@@ -510,6 +510,7 @@ function vincentServiceStage(n,text){
   const labels=['Find customer','Card authorization','Problem description','Schedule service','Authorization pending'];
   $('#vincentServiceGuideStep').textContent=n===4?'WAITING · '+labels[n]:'STEP '+(n+1)+' OF 4 · '+labels[n];
   $('#vincentServiceGuideStatus').textContent=text||vincentServicePrompts[n];
+  const corner=$('#vincentCornerStep');if(corner)corner.textContent=text||vincentServicePrompts[n];
   const next=$('#vincentServiceGuideNext');
   next.hidden=n===0||n===4;
   next.textContent=n===1?'NEXT · ENTER PROBLEM':n===2?'NEXT · SCHEDULE':n===3?'CHECK AUTHORIZATION':'NEXT';
@@ -635,3 +636,15 @@ function dictateVincentComplaint(){
     if($('#vincentServiceGuide'))$('#vincentServiceGuide').hidden=true;
   });
 })();
+
+function mountVincentCorner(){
+  if($('#vincentCornerToggle'))return;
+  const root=document.createElement('aside');root.className='vincent-corner';
+  root.innerHTML='<section class="vincent-corner-panel" id="vincentCornerPanel" hidden aria-label="Vincent service help"><div class="row between"><b>Vincent · Service guide</b><button type="button" class="secondary" id="vincentCornerClose" aria-label="Close Vincent help">×</button></div><p id="vincentCornerStep">I can guide the next service call step by step.</p><button type="button" class="primary" id="vincentCornerStart">Start a service call</button><p class="muted">You can type while you talk with the customer. Dictation and spoken prompts are optional.</p></section><button type="button" class="vincent-corner-toggle" id="vincentCornerToggle" aria-expanded="false" aria-controls="vincentCornerPanel"><span class="vincent-corner-v" aria-hidden="true">V</span><span>Vincent</span></button>';
+  document.body.append(root);
+  const panel=$('#vincentCornerPanel'),toggle=$('#vincentCornerToggle');
+  toggle.onclick=()=>{const open=panel.hidden;panel.hidden=!open;toggle.setAttribute('aria-expanded',String(open));if(open&&vincentServiceGuide)$('#vincentCornerStep').textContent=$('#vincentServiceGuideStatus')?.textContent||'Continue with the current service step.'};
+  $('#vincentCornerClose').onclick=()=>{panel.hidden=true;toggle.setAttribute('aria-expanded','false')};
+  $('#vincentCornerStart').onclick=()=>{if($('#workDialog')?.open){alert('Finish or close the current service form before starting another.');return}panel.hidden=true;toggle.setAttribute('aria-expanded','false');startVincentServiceCall()};
+}
+mountVincentCorner();
