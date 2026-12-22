@@ -51,7 +51,7 @@ dialog.ht-ledger{margin:auto;width:min(650px,96vw);max-height:94dvh;box-sizing:b
    .map(([k, v]) => `<b><small>${k}</small>${money(v)}</b>`)
    .join('')}</div>
  <div role="status"></div>
- ${a.reviewPrior ? '<p>Read-only review · verify prior payment amount, date and transaction reference. Do not charge again.</p>' : ''}
+ ${a.reviewPrior ? `<p>${a.manager ? 'Legacy payment review · Managers can confirm the already-processed card payment below. No new charge will be made.' : 'Read-only review · a manager must reconcile this prior payment before scheduling.'}</p>` : ''}
  ${a.financingReview ? `<p>Financing submitted · provider unverified. Original lender ${h(a.originalLender || 'unknown')}. No funding posted.</p>` : ''}
  ${a.reserved ? `<p>Outstanding financing ${money(a.reserved)} · excluded from collection</p>` : ''}
  ${a.hold ? '<p>Unverified card payment · collection paused for reconciliation.</p>' + (a.manager ? '<button id="recheck">Recheck transaction</button>' : '') : ''}
@@ -61,7 +61,7 @@ dialog.ht-ledger{margin:auto;width:min(650px,96vw);max-height:94dvh;box-sizing:b
  <div id="choices">${
    !a.hold && !a.open && a.balance > a.reserved
      ? choices
-         .filter((c) => !a.reviewPrior || c[0] === 'record')
+         .filter((c) => !a.reviewPrior || c[0] === 'attest')
          .map(
            ([action, title, hint]) =>
              `<button class="choice" data-action="${action}">${title}<small>${hint}</small></button>`,
