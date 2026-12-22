@@ -1164,25 +1164,26 @@ router.get('/crm/v1/operations/spa-balances',...guard,salesIdentity,ledgerHandle
  WHERE d.archived_at IS NULL AND ($1::boolean OR d.owner_user_id=$2)
  AND (
  e.draft_id IS NOT NULL
- OR lower(coalesce(d.document->>'notes','')) LIKE '%paper signature%'
- OR lower(coalesce(d.document->>'notes','')) LIKE '%physical signature%'
+ OR $3::bigint=d.id
  OR EXISTS(
   SELECT 1 FROM service_customers c WHERE c.id=$4 AND c.active AND c.archived_at IS NULL
-  AND c.notes ILIKE ('%DRAFT-'||lpad(d.id::text,5,'0')||'%')
-  AND c.notes ILIKE '%physical paper signature%'
+  AND (
+   EXISTS(SELECT FROM crm_signed_customer_links m WHERE m.draft_id=d.id AND m.customer_id=c.id)
+   OR (trim(c.email)<>'' AND lower(trim(c.email))=lower(trim(d.document->'customer'->>'email')))
+   OR (length(regexp_replace(c.phone,'[^0-9]','','g'))>=10 AND right(regexp_replace(c.phone,'[^0-9]','','g'),10)=right(regexp_replace(d.document->'customer'->>'phone','[^0-9]','','g'),10))
+  )
  )
  )
  AND ($3::bigint=d.id OR EXISTS(
  SELECT 1 FROM service_customers c WHERE c.id=$4 AND c.active AND c.archived_at IS NULL
  AND (
  EXISTS(SELECT FROM crm_signed_customer_links m WHERE m.draft_id=d.id AND m.customer_id=c.id)
- OR ((trim(c.email)<>'' AND lower(trim(c.email))=lower(trim(d.document->'customer'->>'email')))
- OR (length(regexp_replace(c.phone,'[^0-9]','','g'))>=10 AND right(regexp_replace(c.phone,'[^0-9]','','g'),10)=right(regexp_replace(d.document->'customer'->>'phone','[^0-9]','','g'),10)))
- OR (c.notes ILIKE ('%DRAFT-'||lpad(d.id::text,5,'0')||'%') AND c.notes ILIKE '%physical paper signature%')
+ OR (trim(c.email)<>'' AND lower(trim(c.email))=lower(trim(d.document->'customer'->>'email')))
+ OR (length(regexp_replace(c.phone,'[^0-9]','','g'))>=10 AND right(regexp_replace(c.phone,'[^0-9]','','g'),10)=right(regexp_replace(d.document->'customer'->>'phone','[^0-9]','','g'),10))
  )
 ))
  ORDER BY d.updated_at DESC`,[mayRequestAcrossSales(req),req.user.sub,agreement||null,customer||null])).rows;
- res.json(rows.map(({id,version,invoice_number,executed,document:d})=>{const parts=classifyOrderItems(d.items||[]);return {id,version,invoice_number,executed:!!executed,signature_status:executed?'Electronically signed':'Paper signature noted; electronic finalization pending',name:[d.customer.first_name,d.customer.last_name].join(' '),model:[d.spa.brand,d.spa.model].filter(Boolean).join(' '),serial:d.spa.serial||'',shell:d.spa.shell||'',cabinet:d.spa.cabinet||'',manufacturer_add_ons:d.spa.manufacturer_add_ons||'',cover_lift_model:parts.cover_lift_model,step_model:parts.step_model,accessories:parts.accessories,location:d.location||'',date:d.contract_date,phone:d.customer.phone,email:d.customer.email,balance:d.totals.balance,due:spaRequestDue(d),covered:!!d.totals.payment_requirement_met}}));
+ res.json(rows.map(({id,version,invoice_number,executed,document:d})=>{const parts=classifyOrderItems(d.items||[]);return {id,version,invoice_number,executed:!!executed,signature_status:executed?'Executed agreement':'Draft — signature not finalized',name:[d.customer.first_name,d.customer.last_name].join(' '),model:[d.spa.brand,d.spa.model].filter(Boolean).join(' '),serial:d.spa.serial||'',shell:d.spa.shell||'',cabinet:d.spa.cabinet||'',manufacturer_add_ons:d.spa.manufacturer_add_ons||'',cover_lift_model:parts.cover_lift_model,step_model:parts.step_model,accessories:parts.accessories,location:d.location||'',date:d.contract_date,phone:d.customer.phone,email:d.customer.email,balance:d.totals.balance,due:spaRequestDue(d),covered:!!d.totals.payment_requirement_met}}));
 }));
 router.get('/crm/v1/secure-payment',(_req,res)=>res.set('Cache-Control','no-store').set('Referrer-Policy','no-referrer').type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HTFO | Agreement payment</title><style>body{font:17px/1.5 system-ui;background:#edf5fb;color:#103450;margin:0}main{margin:10vh auto;max-width:420px;background:white;padding:28px;border-radius:18px}button{background:#075e86;color:white;font:inherit;padding:14px;border:0;border-radius:10px;width:100%}h1{font-size:24px}a{color:#075e86}</style></head><body><main><b>HOT TUB FACTORY OUTLET</b><h1>Agreement payment</h1><p role="status" id="status">Checking your payment request…</p><button id="go" hidden>Continue to Authorize.Net</button><p>Enter card details only on Authorize.Net. If you already paid, contact us before trying again.</p><a href="tel:+14123260361">412-326-0361</a></main><script src="/api/service/crm/v1/secure-payment.js"></script></body></html>`));
 router.get('/crm/v1/secure-payment.js',(_req,res)=>res.type('application/javascript').send(`
