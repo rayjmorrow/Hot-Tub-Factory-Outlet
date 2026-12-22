@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import {q} from './service-db.js';
-import {allowedRead,matchesSecret} from './vega-policy.js';
+import {allowedRead,allowedAction,matchesSecret} from './vega-policy.js';
 
 let schemaPromise;
 function ensureSchema(){
@@ -26,7 +26,9 @@ export default async function vegaAuth(req,res,next){
   if(!received)return next();
   const expected=String(process.env.VEGA_SERVICE_TOKEN||'');
   if(!matchesSecret(received,expected))return res.status(401).json({error:'Invalid VEGA service credential'});
-  if(req.method!=='GET'||!allowedRead(req.path))return res.status(403).json({error:'VEGA read-only pilot cannot perform this operation'});
+  const isRead=req.method==='GET'&&allowedRead(req.path);
+  const isConfirmedAction=allowedAction(req.method,req.path,req.get('x-vega-action-confirmed'));
+  if(!isRead&&!isConfirmedAction)return res.status(403).json({error:'VEGA action is not enabled or confirmed'});
   const actor=String(req.get('x-vega-actor')||'').trim();
   if(!actor)return res.status(400).json({error:'VEGA actor is required'});
   try{
