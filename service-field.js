@@ -64,11 +64,17 @@ const deliveryVoicePrompts={
   9:"Step 9 of 10. Customer signature. Ask the customer to sign in the box with their finger, then tap Accept Signature. The customer must sign for themselves.",
   10:"Step 10 of 10. Final check. Review the items on screen. Delivery can be completed only when every required item is green and the customer signature is accepted. Tap Complete Delivery, then wait for the Delivery Complete confirmation."
 };
+function selectAmericanEnglishVoice(utterance){
+  utterance.lang='en-US';
+  const voice=window.speechSynthesis.getVoices().find(v=>/^en-US(?:[-_]|$)/i.test(v.lang));
+  if(voice)utterance.voice=voice;
+  return utterance;
+}
 function speakDeliveryStep(n){
   if(!deliveryVoiceEnabled||!('speechSynthesis' in window))return;
   window.speechSynthesis.cancel();
-  const utterance=new SpeechSynthesisUtterance(deliveryVoicePrompts[n]||'Follow the delivery step shown on screen.');
-  utterance.lang='en-US';utterance.rate=.96;utterance.pitch=1;
+  const utterance=selectAmericanEnglishVoice(new SpeechSynthesisUtterance(deliveryVoicePrompts[n]||'Follow the delivery step shown on screen.'));
+  utterance.rate=.96;utterance.pitch=1;
   window.speechSynthesis.speak(utterance);
 }
 function setDeliveryVoice(enabled,step){
@@ -344,7 +350,7 @@ function renderDeliveryWizard(x){
       await api('/field/deliveries/'+currentJob.id+'/complete',{method:'POST',body:'{}'});
       window.vincentDeliveryCurrent=null;
       $('#jobDetail').innerHTML='<div class="panel delivery-complete"><h1>DELIVERY COMPLETE ✓</h1><p>Do not leave until you see this screen.</p><button id="doneToLoop" class="primary huge">BACK TO DELIVERY LOOP</button></div>';
-      if(deliveryVoiceEnabled&&'speechSynthesis' in window){window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance('Delivery complete. Confirmation is on screen. You can return to the delivery loop.');u.lang='en-US';window.speechSynthesis.speak(u)}
+      if(deliveryVoiceEnabled&&'speechSynthesis' in window){window.speechSynthesis.cancel();const u=selectAmericanEnglishVoice(new SpeechSynthesisUtterance('Delivery complete. Confirmation is on screen. You can return to the delivery loop.'));window.speechSynthesis.speak(u)}
       $('#doneToLoop').onclick=()=>showFieldView('jobsView');
     }catch(e){alert(e.message)}
   };
