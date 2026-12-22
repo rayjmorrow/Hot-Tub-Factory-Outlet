@@ -71,14 +71,13 @@ function speakDeliveryStep(n){
   utterance.lang='en-US';utterance.rate=.96;utterance.pitch=1;
   window.speechSynthesis.speak(utterance);
 }
-function setDeliveryVoice(enabled){
+function setDeliveryVoice(enabled,step){
+  if(enabled&&!('speechSynthesis' in window)){alert('Spoken guidance is not supported in this browser. The step-by-step instructions remain on screen.');return}
   deliveryVoiceEnabled=enabled;
-  const b=$('#deliveryVoiceToggle');
-  if(b)b.textContent=enabled?'VOICE GUIDE ON · STOP':'START VOICE GUIDE';
-  if(enabled){
-    const match=$('#deliveryStepLabel')?.textContent.match(/\\d+/);
-    speakDeliveryStep(Number(match?.[0]||1));
-  }else if('speechSynthesis' in window)window.speechSynthesis.cancel();
+  const button=$('#deliveryVoiceToggle');
+  if(button)button.textContent=enabled?'VOICE GUIDE ON · STOP':'START VOICE GUIDE';
+  if(enabled)speakDeliveryStep(step||1);
+  else if('speechSynthesis' in window)window.speechSynthesis.cancel();
 }
 function dictateDeliveryField(selector,button){
   const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -285,7 +284,7 @@ function renderDeliveryWizard(x){
       }
     }catch(e){alert(e.message)}
   }
-  $('#deliveryVoiceToggle').onclick=()=>setDeliveryVoice(!deliveryVoiceEnabled);
+  $('#deliveryVoiceToggle').onclick=()=>setDeliveryVoice(!deliveryVoiceEnabled,step);
   $('#deliveryVoiceRepeat').onclick=()=>speakDeliveryStep(step);
   $('[data-dictate]').forEach(b=>b.onclick=()=>dictateDeliveryField(b.dataset.dictate,b));
   $('[data-dnext]').forEach(b=>b.onclick=next);
