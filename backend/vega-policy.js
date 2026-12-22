@@ -24,6 +24,7 @@ export function allowedRead(path){
 export function allowedAction(method,path,confirmation){
   if(method!=='POST')return false;
   if(process.env.VEGA_ALLOW_CONTACT_CREATE==='true' && path==='/api/service/crm/v1/leads' && confirmation==='contact-create')return true;
-  return process.env.VEGA_ALLOW_WORK_ORDER_NOTES==='true' &&
-    /^\\/api\\/service\\/field\\/work-orders\\/\\d{1,15}\\/notes$/.test(path) && confirmation==='work-order-note';
+  if(process.env.VEGA_ALLOW_WORK_ORDER_NOTES==='true' &&
+    /^\\/api\\/service\\/field\\/work-orders\\/\\d{1,15}\\/notes$/.test(path) && confirmation==='work-order-note')return true;
+  return false;
 }
