@@ -26,9 +26,11 @@ export function allowedAction(method,path,confirmation){
   if(method!=='POST')return false;
   if(path==='/api/service/work-orders')
     return confirmation==='work-order-create'&&process.env.VEGA_ALLOW_SERVICE_REQUEST_CREATE==='true';
-  if(path.match(/^\\/api\\/service\\/customers\\/\\d+\\/payment-authorization-link$/))
+  const parts=String(path||'').split('/');
+  const customerPath=parts.length===6&&parts[1]==='api'&&parts[2]==='service'&&parts[3]==='customers'&&Number.isSafeInteger(Number(parts[4]))&&Number(parts[4])>0;
+  if(customerPath&&parts[5]==='payment-authorization-link')
     return confirmation==='payment-auth-link-create'&&process.env.VEGA_ALLOW_SERVICE_AUTH_LINKS==='true';
-  if(path.match(/^\\/api\\/service\\/customers\\/\\d+\\/(?:messages|emails)$/))
+  if(customerPath&&['messages','emails'].includes(parts[5]))
     return confirmation==='payment-auth-link-send'&&process.env.VEGA_ALLOW_SERVICE_AUTH_LINKS==='true';
   return false;
 }
