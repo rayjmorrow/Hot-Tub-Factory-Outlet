@@ -576,6 +576,17 @@ const listFromWholesale=cents=>{
  const par=((cents/100+750)/0.6)+600;
  return Math.ceil((par/0.76)*1.33);
 };
+router.get('/crm/v1/available-spas',...guard,salesIdentity,async(req,res)=>{
+ try{
+  const brand=String(req.query.brand||'').trim(),model=String(req.query.model||'').trim();
+  if(!brand||!model)return res.status(400).json({error:'Brand and model required'});
+  const rows=(await q(`SELECT id,serial,brand,model,shell,cabinet,options,location,status
+   FROM htfo_inventory_spa
+   WHERE status='available' AND lower(trim(brand))=lower($1) AND lower(trim(model))=lower($2)
+   ORDER BY location,serial LIMIT 100`,[brand,model])).rows;
+  res.set('Cache-Control','no-store').json(rows);
+ }catch(e){res.status(500).json({error:'Unable to check available spa inventory'})}
+});
 router.get('/crm/v1/sales-pricebook/quote',...guard,salesIdentity,async(req,res)=>{
  try{
   const brand=String(req.query.brand||'').trim(),model=String(req.query.model||'').trim();
