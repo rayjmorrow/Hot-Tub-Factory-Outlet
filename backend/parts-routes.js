@@ -88,7 +88,7 @@ router.post('/parts/knowledge/replacements',auth,manager,async(req,res)=>{
   if(!['exact_equivalent','compatible_replacement'].includes(relation))return res.status(400).json({error:'Choose exact equivalent or compatible replacement.'});
   if(!notes)return res.status(400).json({error:'Add fit or compatibility notes before saving.'});
   if(!['manufacturer','supplier','technician_verified','other'].includes(evidence))return res.status(400).json({error:'Choose the evidence source type.'});
-  if(url&&!/^https?:\\/\\//i.test(url))return res.status(400).json({error:'Evidence link must use http or https.'});
+  if(url&&!/^https?:\/\//i.test(url))return res.status(400).json({error:'Source link must use http or https.'});
   const exists=await q('SELECT count(*)::int AS n FROM service_parts WHERE id=ANY($1::bigint[]) AND active=true',[[originalId,replacementId]]);
   if(Number(exists.rows[0]?.n)!==2)return res.status(404).json({error:'Both active parts must exist in the catalog.'});
   const r=await q(`INSERT INTO service_part_replacements(original_part_id,replacement_part_id,relation_type,fit_notes,evidence_type,evidence_url,verified_by)
@@ -106,8 +106,8 @@ router.post('/parts/knowledge/availability',auth,manager,async(req,res)=>{
   if(!Number.isSafeInteger(partId)||partId<1)return res.status(400).json({error:'Choose a catalog part.'});
   if(!source)return res.status(400).json({error:'Enter the supplier or source checked.'});
   if(!['available','backordered','discontinued','unknown'].includes(status))return res.status(400).json({error:'Choose a valid availability status.'});
-  if(expected&&!/^\\d{4}-\\d{2}-\\d{2}$/.test(expected))return res.status(400).json({error:'Expected date must use YYYY-MM-DD.'});
-  if(url&&!/^https?:\\/\\//i.test(url))return res.status(400).json({error:'Source link must use http or https.'});
+  if(expected&&!/^\d{4}-\d{2}-\d{2}$/.test(expected))return res.status(400).json({error:'Expected date must use YYYY-MM-DD.'});
+  if(url&&!/^https?:\/\//i.test(url))return res.status(400).json({error:'Source link must use http or https.'});
   const exists=await q('SELECT id FROM service_parts WHERE id=$1 AND active=true',[partId]);
   if(!exists.rowCount)return res.status(404).json({error:'Active catalog part not found.'});
   const r=await q(`INSERT INTO service_part_availability_checks(part_id,source,status,expected_date,source_url,notes,checked_by)
