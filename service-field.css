@@ -21,3 +21,5 @@
 .vincent-field-panel{width:min(340px,calc(100vw - 24px));padding:14px;background:white;color:#17202a;border:1px solid #b8c9d9;border-radius:14px;box-shadow:0 8px 28px #17202a33}
 .vincent-field-panel p{line-height:1.45}
 .vincent-field-panel .muted{font-size:13px}
+
+@media(max-width:600px){.vincent-field-corner{right:7px;bottom:7px}.vincent-field-toggle{padding:3px;border-width:1px}.vincent-field-toggle>span:not(.vincent-field-v){display:none}.vincent-field-v{width:44px;height:44px}}
