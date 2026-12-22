@@ -29,7 +29,7 @@ export function allowedAction(method,path,confirmation){
   if(path==='/api/service/crm/v1/leads')
     return confirmation==='contact-create'&&process.env.VEGA_ALLOW_CONTACT_CREATE==='true';
   const noteParts=String(path||'').split('/');
-  if(noteParts.length===7&&noteParts[1]==='api'&&noteParts[2]==='service'&&noteParts[3]==='field'&&noteParts[4]==='work-orders'&&/^[1-9]\\d{0,14}$/.test(noteParts[5])&&noteParts[6]==='notes')
+  if(noteParts.length===7&&noteParts[1]==='api'&&noteParts[2]==='service'&&noteParts[3]==='field'&&noteParts[4]==='work-orders'&&/^[1-9][0-9]{0,14}$/.test(noteParts[5])&&noteParts[6]==='notes')
     return confirmation==='work-order-note'&&process.env.VEGA_ALLOW_WORK_ORDER_NOTES==='true';
   const parts=String(path||'').split('/');
   const customerPath=parts.length===6&&parts[1]==='api'&&parts[2]==='service'&&parts[3]==='customers'&&Number.isSafeInteger(Number(parts[4]))&&Number(parts[4])>0;
