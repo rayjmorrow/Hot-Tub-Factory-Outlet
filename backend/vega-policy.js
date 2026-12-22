@@ -7,6 +7,7 @@ const READ_ROUTES = [
   /^\/api\/service\/work-orders(?:\/\d+\/detail)?$/,
   /^\/api\/service\/dispatch-availability$/,
   /^\/api\/service\/service-messaging\/attention$/,
+  /^\/api\/service\/customers\/\d+\/(?:messages|emails)$/,
   /^\/api\/service\/crm\/v1\/(?:me|dashboard|staff|today|payment-request-status)$/,
   /^\/api\/service\/crm\/v1\/leads(?:\/[^/]+)?$/,
   /^\/api\/service\/crm\/v1\/sales-drafts(?:\/\d+\/execution-status)?$/,
@@ -28,6 +29,7 @@ export function allowedRead(path){
 export function allowedAction(method,path,confirmation){
   if(method!=='POST')return false;
   if(process.env.VEGA_ALLOW_CONTACT_CREATE==='true' && path==='/api/service/crm/v1/leads' && confirmation==='contact-create')return true;
+  if(process.env.VEGA_ALLOW_SERVICE_MESSAGES==='true' && /^\/api\/service\/customers\/\d+\/(?:messages|emails)$/.test(path) && confirmation==='service-message')return true;
   if(process.env.VEGA_ALLOW_FOLLOWUP_TASKS==='true' && path==='/api/service/crm/v1/tasks' && confirmation==='follow-up-task')return true;
   if(process.env.VEGA_ALLOW_WORK_ORDER_NOTES==='true' &&
     /^\/api\/service\/field\/work-orders\/\d{1,15}\/notes$/.test(path) && confirmation==='work-order-note')return true;
