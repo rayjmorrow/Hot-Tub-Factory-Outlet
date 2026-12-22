@@ -233,6 +233,7 @@ function renderDeliveryWizard(x){
   const steps=[...document.querySelectorAll('.delivery-step')];
   function showStep(n){
     step=Math.max(1,Math.min(10,n));
+    window.vincentDeliveryCurrent={step,prompt:deliveryVoicePrompts[step]||'',read:()=>{if(!('speechSynthesis' in window)){alert('Spoken guidance is not supported in this browser.');return}deliveryVoiceEnabled=true;const toggle=$('#deliveryVoiceToggle');if(toggle)toggle.textContent='VOICE GUIDE ON · STOP';speakDeliveryStep(step)}};
     steps.forEach(el=>el.classList.toggle('active',Number(el.dataset.dstep)===step));
     $('#deliveryStepLabel').textContent='STEP '+step+' OF 10';
     $('#deliveryStepBar').style.width=(step*10)+'%';
@@ -339,6 +340,7 @@ function renderDeliveryWizard(x){
     renderDeliveryFinal();if($('#completeDelivery').disabled)return alert('Finish every required step first.');
     try{
       await api('/field/deliveries/'+currentJob.id+'/complete',{method:'POST',body:'{}'});
+      window.vincentDeliveryCurrent=null;
       $('#jobDetail').innerHTML='<div class="panel delivery-complete"><h1>DELIVERY COMPLETE ✓</h1><p>Do not leave until you see this screen.</p><button id="doneToLoop" class="primary huge">BACK TO DELIVERY LOOP</button></div>';
       if(deliveryVoiceEnabled&&'speechSynthesis' in window){window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance('Delivery complete. Confirmation is on screen. You can return to the delivery loop.');u.lang='en-US';window.speechSynthesis.speak(u)}
       $('#doneToLoop').onclick=()=>showFieldView('jobsView');
@@ -378,3 +380,26 @@ async function loadFieldParts(){
 if($('#fieldPartSearch'))$('#fieldPartSearch').oninput=()=>{clearTimeout(fieldPartTimer);fieldPartTimer=setTimeout(loadFieldParts,250)};
 
 boot();
+
+function mountVincentCorner(){
+  if($('#vincentCornerToggle'))return;
+  const root=document.createElement('aside');root.className='vincent-field-corner';root.hidden=Boolean($('#app')?.hidden);
+  root.innerHTML='<section class="vincent-field-panel" id="vincentFieldPanel" hidden aria-label="Vincent field help"><div class="row between"><b>Vincent · Field guide</b><button type="button" class="secondary" id="vincentFieldClose" aria-label="Close Vincent help">×</button></div><p id="vincentFieldMessage">Open your delivery and I can help with the current step.</p><button type="button" class="primary" id="vincentFieldRead" hidden>Read this step aloud</button><p class="muted">You can leave this helper closed and reopen it whenever you want guidance.</p></section><button type="button" class="vincent-field-toggle" id="vincentCornerToggle" aria-expanded="false" aria-controls="vincentFieldPanel"><span class="vincent-field-v" aria-hidden="true">V</span><span>Vincent</span></button>';
+  document.body.append(root);
+  const panel=$('#vincentFieldPanel'),toggle=$('#vincentCornerToggle');
+  function refresh(){
+    const current=window.vincentDeliveryCurrent;
+    $('#vincentFieldMessage').textContent=current?('Step '+current.step+' of 10. '+current.prompt):'Open an assigned delivery to see its current instruction here. The delivery guide keeps the required photos and customer signature in order.';
+    $('#vincentFieldRead').hidden=!current;
+  }
+  toggle.onclick=()=>{const open=panel.hidden;panel.hidden=!open;toggle.setAttribute('aria-expanded',String(open));if(open)refresh()};
+  $('#vincentFieldClose').onclick=()=>{panel.hidden=true;toggle.setAttribute('aria-expanded','false')};
+  $('#vincentFieldRead').onclick=()=>window.vincentDeliveryCurrent?.read?.();
+}
+function vincentFieldAppReady(){
+  const original=showApp;
+  showApp=function(...args){original(...args);mountVincentCorner();const root=$('#vincentCornerToggle')?.closest('.vincent-field-corner');if(root)root.hidden=false};
+  const oldLogout=logout;
+  logout=function(...args){oldLogout(...args);const root=$('#vincentCornerToggle')?.closest('.vincent-field-corner');if(root)root.hidden=true;window.vincentDeliveryCurrent=null};
+}
+vincentFieldAppReady();
