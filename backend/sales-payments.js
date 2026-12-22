@@ -4,7 +4,11 @@ const fail = (message, publicCode = 409) => {
   throw Object.assign(Error(message), { publicCode });
 };
 const card = 'Card — paid externally';
-const today = (date = new Date()) => date.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+const today = (date = new Date()) => {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+  const part = (type) => parts.find((item) => item.type === type)?.value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
 const money = (n) => '$' + (n / 100).toFixed(2);
 const hash = (v) => createHash('sha256').update(v).digest('hex');
 const cents = (n) => Math.round(Number(n) * 100);
