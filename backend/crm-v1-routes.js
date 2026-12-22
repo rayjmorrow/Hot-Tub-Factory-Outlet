@@ -1171,6 +1171,8 @@ router.get('/crm/v1/operations/spa-balances',...guard,salesIdentity,ledgerHandle
    EXISTS(SELECT FROM crm_signed_customer_links m WHERE m.draft_id=d.id AND m.customer_id=c.id)
    OR (trim(c.email)<>'' AND lower(trim(c.email))=lower(trim(d.document->'customer'->>'email')))
    OR (length(regexp_replace(c.phone,'[^0-9]','','g'))>=10 AND right(regexp_replace(c.phone,'[^0-9]','','g'),10)=right(regexp_replace(d.document->'customer'->>'phone','[^0-9]','','g'),10))
+ OR c.notes ILIKE ('%DRAFT-'||lpad(d.id::text,5,'0')||'%')
+ OR c.notes ILIKE ('%DRAFT-'||lpad(d.id::text,5,'0')||'%')
   )
  )
  )
