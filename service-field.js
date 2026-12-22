@@ -1,5 +1,5 @@
 const API=(localStorage.getItem('htfoServiceApi')||'').replace(/\/$/,'')+'/api/service';
-let token=sessionStorage.getItem('htfoServiceToken')||'',user=null,currentJob=null,currentInvoice=null,fieldMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1),lastCalendarRows=[];
+let token=sessionStorage.getItem('htfoServiceToken')||'',user=null,currentJob=null,currentInvoice=null,deliveryVoiceEnabled=false,fieldMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1),lastCalendarRows=[];
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],money=n=>Number(n||0).toLocaleString('en-US',{style:'currency',currency:'USD'}),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path,opts={}){const r=await fetch(API+path,{...opts,headers:{'Content-Type':'application/json',...(opts.headers||{}),...(token?{Authorization:`Bearer ${token}`}:{})}}),j=await r.json().catch(()=>({}));if(!r.ok){if(r.status===401)logout();throw new Error(j.error||`Request failed (${r.status})`)}return j}
 function logout(){token='';user=null;sessionStorage.removeItem('htfoServiceToken');$('#app').hidden=true;$('#login').hidden=false}
@@ -52,6 +52,53 @@ function renderJob(x){
 function renderServiceJob(x){const w=x.workOrder,i=x.invoice,balance=i?Number(i.balance||0):0;$('#jobDetail').innerHTML=renderFieldCustomerMessages(x.customerMessages||[])+`<div class="panel"><div class="row"><span class="pill">${esc(w.status)}</span><span class="muted">${esc(w.work_order_number)}</span></div><h1>${esc(w.customer_name)}</h1><div><a href="tel:${esc(w.phone||'')}">${esc(w.phone||'No phone')}</a></div><div>${esc(addr(w))}</div><div class="muted">${esc([w.equipment_type,w.brand,w.model,w.serial_number&&('S/N '+w.serial_number)].filter(Boolean).join(' · '))}</div></div><div class="panel"><h2>Work</h2><label>Status<select id="fieldStatus"><option>scheduled</option><option>confirmed</option><option>en route</option><option>on site</option><option>awaiting parts</option><option>return visit needed</option><option>completed</option></select></label><label>Diagnosis<textarea id="fieldDiagnosis" rows="3">${esc(w.diagnosis||'')}</textarea></label><label>Work performed<textarea id="fieldWork" rows="3">${esc(w.work_performed||'')}</textarea></label><div class="grid2"><label>Labor hours<input id="fieldHours" type="number" min="0" step="0.25" value="${Number(w.labor_hours||0)}"></label><label>Parts used<input id="fieldParts" value="${esc(w.parts_used||'')}"></label></div><button id="saveFieldWork" class="primary">Save Job Update</button></div><div class="panel"><h2>Invoice</h2>${i?`<div class="money">${money(i.total_amount)}</div><div>Paid ${money(i.amount_paid)} · <b>${money(balance)} balance</b></div><div class="muted">${esc(i.invoice_number)} · ${esc(i.status)}</div>${x.payments.length?`<h3>Payments</h3>${x.payments.map(p=>`<div>${money(p.amount)} · ${esc(p.payment_method)}${p.reference_number?` #${esc(p.reference_number)}`:''}<span class="muted"> · ${esc(p.collected_by_name||'')}</span></div>`).join('')}`:''}${balance>0?'<div class="paybar"><button id="collectPayment" class="primary">Collect Payment</button></div>':'<p class="ok">PAID IN FULL</p>'}`:`<p>No invoice yet.</p><button id="createInvoice" class="primary">Create Invoice</button>`}</div>`;$('#fieldStatus').value=w.status||'scheduled';$('#saveFieldWork').onclick=saveWork;if($('#createInvoice'))$('#createInvoice').onclick=createInvoice;if($('#collectPayment'))$('#collectPayment').onclick=()=>openPayment(i)}
 
 
+const deliveryVoicePrompts={
+  1:"Step 1 of 10. Get to the customer. Confirm the customer, spa, and address on screen. Use Open in Waze if you need directions. When you arrive, tap I'm at the customer to continue.",
+  2:"Step 2 of 10. Verify the spa. Confirm this is the correct spa, then enter the serial number from the spa label. If it is the wrong spa, stop and report the problem.",
+  3:"Step 3 of 10. Verify every included item shown on screen, including the startup kit, order items, and cover lifter. Check each item only after you have confirmed it is there.",
+  4:"Step 4 of 10. Check for damage, missing items, or backorders. Choose no problems or yes, document a problem. If there is a problem, enter the details before continuing.",
+  5:"Step 5 of 10. Take the proof-of-delivery photo now. Photograph the spa delivered and in its final place. Wait until the screen says photo stored before continuing.",
+  6:"Step 6 of 10. Take the customer happy picture now. Ask the customer to stand beside the spa, then take a picture showing the customer with their new spa. Wait until the screen says photo stored before continuing.",
+  7:"Step 7 of 10. Hand the phone to the customer. Ask them to review the delivery details on screen and check the box when they have reviewed them.",
+  8:"Step 8 of 10. Customer acknowledgement. Ask the customer to read the statement on screen. They should check the acceptance box only if they agree that the listed items were delivered and the information is correct.",
+  9:"Step 9 of 10. Customer signature. Ask the customer to sign in the box with their finger, then tap Accept Signature. The customer must sign for themselves.",
+  10:"Step 10 of 10. Final check. Review the items on screen. Delivery can be completed only when every required item is green and the customer signature is accepted. Tap Complete Delivery, then wait for the Delivery Complete confirmation."
+};
+function speakDeliveryStep(n){
+  if(!deliveryVoiceEnabled||!('speechSynthesis' in window))return;
+  window.speechSynthesis.cancel();
+  const utterance=new SpeechSynthesisUtterance(deliveryVoicePrompts[n]||'Follow the delivery step shown on screen.');
+  utterance.lang='en-US';utterance.rate=.96;utterance.pitch=1;
+  window.speechSynthesis.speak(utterance);
+}
+function setDeliveryVoice(enabled){
+  deliveryVoiceEnabled=enabled;
+  const b=$('#deliveryVoiceToggle');
+  if(b)b.textContent=enabled?'VOICE GUIDE ON · STOP':'START VOICE GUIDE';
+  if(enabled){
+    const match=$('#deliveryStepLabel')?.textContent.match(/\\d+/);
+    speakDeliveryStep(Number(match?.[0]||1));
+  }else if('speechSynthesis' in window)window.speechSynthesis.cancel();
+}
+function dictateDeliveryField(selector,button){
+  const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!Recognition){alert('Voice dictation is not available in this browser. Tap the microphone on the iPad keyboard to dictate.');return}
+  if(!sessionStorage.getItem('deliveryDictationNoticeSeen')){
+    if(!confirm('Voice dictation uses your browser’s speech service and may process audio outside HTFO. Continue?'))return;
+    sessionStorage.setItem('deliveryDictationNoticeSeen','1');
+  }
+  const target=$(selector),original=target.value;
+  const rec=new Recognition();rec.lang='en-US';rec.interimResults=false;rec.maxAlternatives=1;
+  button.disabled=true;button.textContent='LISTENING…';
+  rec.onresult=e=>{
+    const text=e.results?.[0]?.[0]?.transcript?.trim()||'';
+    if(text)target.value=selector==='#deliveryNotes'&&original.trim()?original.trim()+' '+text:text;
+    target.dispatchEvent(new Event('input',{bubbles:true}));
+  };
+  rec.onerror=e=>{if(e.error!=='no-speech'&&e.error!=='aborted')alert('Dictation could not start: '+e.error+'. Use the keyboard microphone instead.')};
+  rec.onend=()=>{button.disabled=false;button.textContent='🎙 DICTATE';};
+  try{rec.start()}catch(e){button.disabled=false;button.textContent='🎙 DICTATE';alert('Dictation could not start. Use the microphone on the on-screen keyboard.')}
+}
 function deliveryReadyStep(w){
   if(!w.delivery_correct_spa||!String(w.delivery_serial_number||'').trim())return 2;
   if(!w.delivery_package_confirmed)return 3;
@@ -97,7 +144,7 @@ function renderDeliveryWizard(x){
   $('#jobDetail').innerHTML=`
   <div class="delivery-wizard">
     <div class="delivery-topline"><button type="button" class="ghost dark" id="loopBack">← BACK TO DELIVERY LOOP</button><span class="pill">${esc(w.status)}</span></div>
-    <div class="wizard-progress"><b id="deliveryStepLabel">STEP ${startStep} OF 10</b><div class="wizard-track"><div id="deliveryStepBar"></div></div></div>
+    <div class="wizard-progress"><b id="deliveryStepLabel">STEP ${startStep} OF 10</b><div class="wizard-track"><div id="deliveryStepBar"></div></div></div><div class="delivery-voice-controls"><button type="button" class="secondary" id="deliveryVoiceToggle">START VOICE GUIDE</button><button type="button" class="ghost dark" id="deliveryVoiceRepeat">REPEAT INSTRUCTION</button><span class="muted">Voice guide reads each step aloud. Dictation is optional.</span></div>
 
     <section class="delivery-step" data-dstep="1">
       <div class="panel wizard-card"><div class="step-kicker">STEP 1 · GET THERE</div><h1>TODAY'S DELIVERY</h1>
@@ -111,7 +158,7 @@ function renderDeliveryWizard(x){
       <div class="panel wizard-card"><div class="step-kicker">STEP 2 · VERIFY SPA</div><h1>Is this the correct spa?</h1>
       <p><b>Expected:</b> ${esc([brand,model].filter(Boolean).join(' ')||'Spa')}</p>
       <label class="confirm-tile"><input type="checkbox" id="deliveryCorrectSpa" ${w.delivery_correct_spa?'checked':''}> YES — THIS IS THE CORRECT SPA</label>
-      <label>ENTER SERIAL NUMBER FROM THE SPA<input id="deliverySerial" value="${esc(w.delivery_serial_number||w.serial_number||'')}" autocomplete="off"></label>
+      <label>ENTER SERIAL NUMBER FROM THE SPA<input id="deliverySerial" value="${esc(w.delivery_serial_number||w.serial_number||'')}" autocomplete="off"></label><button type="button" class="secondary delivery-dictate" data-dictate="#deliverySerial">🎙 DICTATE SERIAL</button>
       <button type="button" class="primary huge" data-dnext>SAVE & CONTINUE</button>
       <button type="button" class="ghost dark huge" id="wrongSpa">NO — REPORT A PROBLEM</button></div>
     </section>
@@ -121,7 +168,7 @@ function renderDeliveryWizard(x){
       <label class="confirm-tile"><input type="checkbox" class="deliveryPackage"> Promo Step is here</label>
       <label class="confirm-tile"><input type="checkbox" class="deliveryPackage"> Frog Ease Start-Up Kit is here</label>
       ${orderItemChecks}
-      <label>Cover lifter<input id="deliveryLifter" value="${esc(lifter)}" placeholder="Spa Ease 100 or replacement model"></label>
+      <label>Cover lifter<input id="deliveryLifter" value="${esc(lifter)}" placeholder="Spa Ease 100 or replacement model"></label><button type="button" class="secondary delivery-dictate" data-dictate="#deliveryLifter">🎙 DICTATE COVER LIFTER</button>
       <label class="confirm-tile"><input type="checkbox" class="deliveryPackage"> Cover lifter / accessory status verified</label>
       <button type="button" class="primary huge" data-dnext>ALL ITEMS VERIFIED → CONTINUE</button></div>
     </section>
@@ -131,7 +178,7 @@ function renderDeliveryWizard(x){
       <p>Any damage to the spa, customer property, missing item, backorder, or anything HTFO needs to know?</p>
       <label class="confirm-tile"><input type="radio" name="deliveryDamage" value="no"> NO PROBLEMS</label>
       <label class="confirm-tile"><input type="radio" name="deliveryDamage" value="yes"> YES — DOCUMENT A PROBLEM</label>
-      <label>NOTES / DAMAGE / BACKORDER DETAILS<textarea id="deliveryNotes" rows="5">${esc(w.delivery_exception_notes||'')}</textarea></label>
+      <label>NOTES / DAMAGE / BACKORDER DETAILS<textarea id="deliveryNotes" rows="5">${esc(w.delivery_exception_notes||'')}</textarea></label><button type="button" class="secondary delivery-dictate" data-dictate="#deliveryNotes">🎙 DICTATE NOTES</button>
       <button type="button" class="primary huge" data-dnext>SAVE REVIEW → CONTINUE</button></div>
     </section>
 
@@ -197,6 +244,7 @@ function renderDeliveryWizard(x){
     }
     if(step===10)renderDeliveryFinal();
     window.scrollTo({top:0,behavior:'smooth'});
+    speakDeliveryStep(step);
   }
   async function next(){
     try{
@@ -237,7 +285,10 @@ function renderDeliveryWizard(x){
       }
     }catch(e){alert(e.message)}
   }
-  $$('[data-dnext]').forEach(b=>b.onclick=next);
+  $('#deliveryVoiceToggle').onclick=()=>setDeliveryVoice(!deliveryVoiceEnabled);
+  $('#deliveryVoiceRepeat').onclick=()=>speakDeliveryStep(step);
+  $('[data-dictate]').forEach(b=>b.onclick=()=>dictateDeliveryField(b.dataset.dictate,b));
+  $('[data-dnext]').forEach(b=>b.onclick=next);
   const backLoop=()=>showFieldView('jobsView');
   $('#loopBack').onclick=backLoop;$('#loopBackBottom').onclick=backLoop;
   $('#wrongSpa').onclick=async()=>{const notes=($('#deliveryNotes')?.value||'')+'\nWrong spa / model';await saveDeliveryProgress({exception_notes:notes.trim()});showStep(4)};
@@ -290,6 +341,7 @@ function renderDeliveryWizard(x){
     try{
       await api('/field/deliveries/'+currentJob.id+'/complete',{method:'POST',body:'{}'});
       $('#jobDetail').innerHTML='<div class="panel delivery-complete"><h1>DELIVERY COMPLETE ✓</h1><p>Do not leave until you see this screen.</p><button id="doneToLoop" class="primary huge">BACK TO DELIVERY LOOP</button></div>';
+      if(deliveryVoiceEnabled&&'speechSynthesis' in window){window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance('Delivery complete. Confirmation is on screen. You can return to the delivery loop.');u.lang='en-US';window.speechSynthesis.speak(u)}
       $('#doneToLoop').onclick=()=>showFieldView('jobsView');
     }catch(e){alert(e.message)}
   };
