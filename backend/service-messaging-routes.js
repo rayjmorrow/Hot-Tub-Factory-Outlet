@@ -158,8 +158,8 @@ router.get('/service-messaging/attention',auth,async(req,res)=>{try{
   const [requests,texts,emails,unscheduled,parts]=await Promise.all([
     q(`SELECT r.id,r.customer_id,concat_ws(' ',c.first_name,c.last_name) customer_name,c.phone,c.email,
       r.complaint,r.status,r.created_at,r.updated_at,r.manager_note,r.work_order_id,w.work_order_number,w.status work_order_status,w.scheduled_start,
-      GREATEST(COALESCE((SELECT MAX(m.created_at) FROM service_customer_messages m WHERE m.customer_id=c.id AND m.direction='outbound' AND m.created_at>=r.created_at),'-infinity'::timestamptz),
-               COALESCE((SELECT MAX(e.created_at) FROM service_customer_emails e WHERE e.customer_id=c.id AND e.direction='outbound' AND e.created_at>=r.created_at),'-infinity'::timestamptz)) last_staff_contact_at
+      NULLIF(GREATEST(COALESCE((SELECT MAX(m.created_at) FROM service_customer_messages m WHERE m.customer_id=c.id AND m.direction='outbound' AND m.created_at>=r.created_at),'-infinity'::timestamptz),
+               COALESCE((SELECT MAX(e.created_at) FROM service_customer_emails e WHERE e.customer_id=c.id AND e.direction='outbound' AND e.created_at>=r.created_at),'-infinity'::timestamptz)),'-infinity'::timestamptz) last_staff_contact_at
       FROM service_requests r JOIN service_customers c ON c.id=r.customer_id
       LEFT JOIN service_work_orders w ON w.id=r.work_order_id
       WHERE lower(coalesce(r.status,'')) NOT IN ('completed','cancelled','canceled','closed','fulfilled')
