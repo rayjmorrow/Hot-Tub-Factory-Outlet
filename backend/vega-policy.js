@@ -32,6 +32,7 @@ export function allowedAction(method,path,confirmation){
   if(process.env.VEGA_ALLOW_CONTACT_CREATE==='true' && path==='/api/service/crm/v1/leads' && confirmation==='contact-create')return true;
   if(process.env.VEGA_ALLOW_SERVICE_MESSAGES==='true' && /^\/api\/service\/customers\/\d+\/(?:messages|emails)$/.test(path) && confirmation==='service-message')return true;
   if(process.env.VEGA_ALLOW_INTERACTION_NOTES==='true' && path==='/api/service/service-messaging/interaction-notes' && confirmation==='interaction-note')return true;
+  if(process.env.VEGA_ALLOW_INTERACTION_NOTES==='true' && /^\/api\/service\/service-messaging\/interaction-notes\/\d+\/complete$/.test(path) && confirmation==='interaction-note-complete')return true;
   if(process.env.VEGA_ALLOW_FOLLOWUP_TASKS==='true' && path==='/api/service/crm/v1/tasks' && confirmation==='follow-up-task')return true;
   if(process.env.VEGA_ALLOW_WORK_ORDER_NOTES==='true' &&
     /^\/api\/service\/field\/work-orders\/\d{1,15}\/notes$/.test(path) && confirmation==='work-order-note')return true;
