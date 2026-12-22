@@ -238,24 +238,25 @@ router.get('/service-messaging/interaction-notes',auth,async(req,res)=>{try{
 }catch(e){res.status(500).json({error:'Unable to read customer interaction notes'})}});
 router.post('/service-messaging/interaction-notes',auth,async(req,res)=>{try{
   const b=req.body||{},customerId=b.customer_id==null||b.customer_id===''?null:Number(b.customer_id);
-  const firstName=clean(b.first_name)||'',phone=clean(b.phone)||'',note=clean(b.note)||'',follow=clean(b.follow_up_recommendation)||'',customerProof=clean(b.customer_payment_proof_reference)||'',manufacturerProof=clean(b.manufacturer_warranty_proof_reference)||'';
+  const firstName=clean(b.first_name)||'',phone=clean(b.phone)||'',note=clean(b.note)||'',follow=clean(b.follow_up_recommendation)||'';
+  const customerProof=clean(b.customer_payment_proof_reference)||'',manufacturerProof=clean(b.manufacturer_warranty_proof_reference)||'';
   if(customerId!==null&&(!Number.isSafeInteger(customerId)||customerId<1))return res.status(400).json({error:'Invalid customer selection'});
   if(note.length<3||note.length>12000)return res.status(400).json({error:'Conversation note must be between 3 and 12,000 characters'});
-  if(follow.length>1000)return res.status(400).json({error:'Follow-up recommendation is too long'});\n  if(customerProof.length>500||manufacturerProof.length>500)return res.status(400).json({error:'Payment proof reference is too long'});
+  if(follow.length>1000)return res.status(400).json({error:'Follow-up recommendation is too long'});
+  if(customerProof.length>500||manufacturerProof.length>500)return res.status(400).json({error:'Payment proof reference is too long'});
   if(!customerId&&(!firstName||phone.replace(/\D/g,'').length<7))return res.status(400).json({error:'For an unfiled contact, enter first name and a valid phone number'});
   let customer=null;
   if(customerId){
     customer=(await q('SELECT id,first_name,last_name,phone FROM service_customers WHERE id=$1 AND active=true',[customerId])).rows[0];
     if(!customer)return res.status(404).json({error:'Customer not found or inactive'});
   }
-  const saved=(await q(\`INSERT INTO service_interaction_notes(customer_id,first_name,phone,note,follow_up_recommendation,follow_up_due_at,created_by,vega_request_id)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+  const saved=(await q(\`INSERT INTO service_interaction_notes(customer_id,first_name,phone,note,customer_payment_proof_reference,manufacturer_warranty_proof_reference,follow_up_recommendation,follow_up_due_at,created_by,vega_request_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
     ON CONFLICT(vega_request_id) DO UPDATE SET vega_request_id=EXCLUDED.vega_request_id
-    RETURNING id,customer_id,first_name,phone,note,follow_up_recommendation,follow_up_due_at,follow_up_completed_at,created_by,created_at\`,
+    RETURNING id,customer_id,first_name,phone,note,customer_payment_proof_reference,manufacturer_warranty_proof_reference,follow_up_recommendation,follow_up_due_at,follow_up_completed_at,created_by,created_at\`,
     [customerId,customer?.first_name||firstName,customer?.phone||phone||null,note,customerProof||null,manufacturerProof||null,follow||null,b.follow_up_due_at||null,req.user?.name||req.user?.username||'HTFO Staff',String(req.get('x-vega-request-id')||'')||null])).rows[0];
   res.status(201).json(saved);
 }catch(e){res.status(500).json({error:'Unable to save the interaction note'})}});
-
 
 router.post('/service-messaging/interaction-notes/:id/complete',auth,async(req,res)=>{try{
   const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'Invalid note ID'});
