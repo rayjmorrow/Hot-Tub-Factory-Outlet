@@ -47,6 +47,17 @@ async function paymentReady(customerId){
     return ['card_on_file','cash_check_approved'].includes(r.rows[0]?.payment_status);
   }catch{return false}
 }
+function nextServiceAuthorizationCutoff(from=new Date()){
+  const zone=process.env.SERVICE_TIMEZONE||'America/New_York';
+  const cutoff=Math.min(23,Math.max(12,Number(process.env.SERVICE_AUTHORIZATION_CUTOFF_HOUR)||17));
+  const partsAt=(date)=>Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'}).formatToParts(date).filter(x=>x.type!=='literal').map(x=>[x.type,Number(x.value)]));
+  const local=partsAt(from);let year=local.year,month=local.month,day=local.day;
+  if(local.hour>=cutoff){const tomorrow=new Date(Date.UTC(year,month-1,day+1));year=tomorrow.getUTCFullYear();month=tomorrow.getUTCMonth()+1;day=tomorrow.getUTCDate();}
+  const target=Date.UTC(year,month-1,day,cutoff,0,0);
+  let instant=target;
+  for(let i=0;i<3;i++){const p=partsAt(new Date(instant));const represented=Date.UTC(p.year,p.month-1,p.day,p.hour,0,0);instant+=target-represented;}
+  return new Date(instant).toISOString();
+}
 
 router.post('/auth/login', async(req,res)=>{
   const username=clean(req.body?.username), password=String(req.body?.password||'');
@@ -268,12 +279,16 @@ router.post('/work-orders',auth,async(req,res)=>{
         // actual equipment and notes; items come from an authenticated sales order.
       }
     }
-    if(jobType==='service' && b.scheduled_start && !(await paymentReady(customerId))) return res.status(409).json({error:'Payment method must be secured before this service call can be scheduled. Add a card on file or approve cash/check first.'});
+    const requestedStatus=clean(b.status)||'scheduled';
+    const authHold=requestedStatus==='authorization_pending'&&req.user?.source==='vega';
+    if(requestedStatus==='authorization_pending'&&!authHold) return res.status(403).json({error:'Only the confirmed VEGA service intake can create a temporary authorization hold.'});
+    if(jobType==='service' && b.scheduled_start && !(await paymentReady(customerId)) && !authHold) return res.status(409).json({error:'Payment method must be secured before this service call can be scheduled. Add a card on file or approve cash/check first.'});
+    const authDueAt=authHold?nextServiceAuthorizationCutoff():null;
     const number=`WO-${new Date().getFullYear()}-${Date.now().toString().slice(-7)}`;
     const scheduledEnd=b.scheduled_end||defaultScheduledEnd(b.scheduled_start,b.appointment_minutes||SERVICE_RULES.defaultAppointmentMinutes);
     const appointmentMinutes=Math.max(15,Number(b.appointment_minutes)||SERVICE_RULES.defaultAppointmentMinutes);
-    const r=await q(`INSERT INTO service_work_orders(work_order_number,customer_id,equipment_id,customer_order_id,assigned_to,assigned_team,job_type,status,priority,scheduled_start,scheduled_end,appointment_minutes,complaint,warranty,internal_notes,diagnostic_amount,labor_rate,parts_tax_rate)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,[number,customerId,equipmentId||null,customerOrderId||null,assignedTo,jobType==='delivery'?'Delivery':null,jobType,clean(b.status)||'scheduled',clean(b.priority)||'normal',b.scheduled_start||null,scheduledEnd,appointmentMinutes,clean(b.complaint),Boolean(b.warranty),clean(b.internal_notes),SERVICE_RULES.diagnosticCharge,SERVICE_RULES.laborRatePerHour,SERVICE_RULES.partsTaxRate]);
+    const r=await q(`INSERT INTO service_work_orders(work_order_number,customer_id,equipment_id,customer_order_id,assigned_to,assigned_team,job_type,status,priority,scheduled_start,scheduled_end,appointment_minutes,complaint,warranty,internal_notes,diagnostic_amount,labor_rate,parts_tax_rate,payment_authorization_due_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *`,[number,customerId,equipmentId||null,customerOrderId||null,assignedTo,jobType==='delivery'?'Delivery':null,jobType,requestedStatus,clean(b.priority)||'normal',b.scheduled_start||null,scheduledEnd,appointmentMinutes,clean(b.complaint),Boolean(b.warranty),clean(b.internal_notes),SERVICE_RULES.diagnosticCharge,SERVICE_RULES.laborRatePerHour,SERVICE_RULES.partsTaxRate,authDueAt]);
     res.status(201).json(r.rows[0]);
   }catch(e){
     console.error('Create work order failed:',e);
