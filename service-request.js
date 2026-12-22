@@ -17,18 +17,22 @@
   notice('Sending your service request. Please keep this page open.');
   const data=Object.fromEntries(new FormData(form));
   try{
-   // Keep the existing email destination; confirm the provider accepted the request.
+   // A successful HTTP response means FormSubmit accepted the request. Some accepted
+   // submissions return a non-JSON body, so don't turn that into a false failure.
    const response=await fetch(form.action.replace('https://formsubmit.co/','https://formsubmit.co/ajax/'),{
     method:'POST',signal:AbortSignal.timeout(45000),headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)
    });
-   const result=await response.json();
-   if(!response.ok||!(result.success===true||result.success==='true'))throw Error('The service request was not confirmed.');
+   const raw=await response.text();
+   let result=null;
+   try{result=raw?JSON.parse(raw):null}catch{}
+   const rejected=result&&typeof result==='object'&&(result.success===false||result.success==='false');
+   if(!response.ok||rejected)throw Error('The service request was not accepted.');
    completed=true;button.textContent='Service request sent';
    form.querySelector('.service-grid').hidden=true;form.querySelector('.service-grid').style.display='none';
    notice('✓ Your service request was sent successfully. Our service team will contact you to discuss the problem and arrange an appointment. Your appointment is not yet scheduled.');
   }catch(error){
    button.disabled=false;button.textContent='Request Service';
-   notice('We could not confirm that your request was received. Your information is still here. Please call 412-326-0361 before submitting again so we can check for a duplicate.',true);
+   notice('We could not verify the email service response. Your request may already be on its way. Please call 412-326-0361 before submitting again so our team can check and avoid a duplicate.',true);
   }finally{pending=false}
  });
 })();
