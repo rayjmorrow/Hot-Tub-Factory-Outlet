@@ -12,6 +12,18 @@ router.get('/dispatch-resources',auth,async(req,res)=>{
   res.json(r.rows);
 });
 
+router.get('/dispatch-availability',auth,async(req,res)=>{
+  const from=clean(req.query.from),to=clean(req.query.to),assigned=clean(req.query.assigned);
+  const start=Date.parse(from),end=Date.parse(to);
+  if(!Number.isFinite(start)||!Number.isFinite(end)||start>=end||end-start>31*86400000)return res.status(400).json({error:'Provide a valid range of up to 31 days'});
+  const params=[from,to];let where=`scheduled_start >= $1 AND scheduled_start < $2 AND lower(status) NOT IN ('cancelled','canceled','completed','done')`;
+  if(assigned&&assigned!=='all'){params.push(assigned);where+=` AND COALESCE(assigned_to,assigned_team)=${params.length}`}
+  const rows=(await q(`SELECT id,job_type,status,scheduled_start,scheduled_end,appointment_minutes,
+    COALESCE(assigned_to,assigned_team) AS resource
+    FROM service_work_orders WHERE ${where} ORDER BY scheduled_start`,params)).rows;
+  res.set('Cache-Control','no-store').json(rows);
+});
+
 router.get('/calendar',auth,async(req,res)=>{
   const from=clean(req.query.from),to=clean(req.query.to),assigned=clean(req.query.assigned),jobType=clean(req.query.job_type);
   if(!from||!to)return res.status(400).json({error:'from and to are required'});
