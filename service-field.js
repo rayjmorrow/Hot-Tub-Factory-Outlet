@@ -91,8 +91,21 @@ function renderDeliveryWizard(x){
   const w=x.workOrder, brand=String(w.brand||''), model=String(w.model||''), addrText=addr(w), defaultLifter=!/innova|eco/i.test(brand)?'Spa Ease 100':'';
   const lifter=w.delivery_cover_lifter||defaultLifter;
   const orderItems=Array.isArray(x.deliveryOrderItems)?x.deliveryOrderItems:[];
-  const orderItemChecks=orderItems.map(i=>`<label class="confirm-tile"><input type="checkbox" class="deliveryPackage"> ${esc(String(i.quantity||1))} × ${esc(i.description||'Order item')}</label>`).join('');
-  const orderReview=orderItems.length?orderItems.map(i=>`${esc(String(i.quantity||1))} × ${esc(i.description||'Order item')}`).join('<br>'):'No additional order items';
+  const savedItemStatuses=Array.isArray(w.delivery_item_statuses)?w.delivery_item_statuses:[];
+  const savedStatusByKey=new Map(savedItemStatuses.map(i=>[String(i.key),i]));
+  const deliveryItems=[
+    {key:'promo-step',description:'Promo Step',quantity:1},
+    {key:'frog-ease-kit',description:'Frog Ease Start-Up Kit (chem kit)',quantity:1},
+    {key:'cover-lifter',description:'Cover lifter / accessory'+(lifter?' — '+lifter:''),quantity:1,allowNotIncluded:true},
+    ...orderItems.map(i=>({key:'order-'+i.id,description:i.description||'Order item',quantity:Number(i.quantity)||1}))
+  ];
+  const statusLabel=s=>s==='delivered'?'Delivered':s==='owed'?'Owed to customer':s==='backordered'?'Backordered — owed to customer':s==='not_included'?'Not included':'Not checked';
+  const itemReview=()=>deliveryItems.map(i=>{const s=savedStatusByKey.get(i.key)||{};return `${esc(String(i.quantity))} × ${esc(i.description)} — <b>${esc(statusLabel(s.status))}</b>${s.note&&['owed','backordered'].includes(s.status)?' · '+esc(s.note):''}`}).join('<br>');
+  const itemInputs=deliveryItems.map(i=>{const s=savedStatusByKey.get(i.key)||{};const noItem=i.allowNotIncluded?'<option value="not_included">Not included</option>':'';const note=String(s.note||'');return `<div class="panel delivery-item-card" style="margin:.6rem 0;padding:.8rem"><b>${esc(String(i.quantity))} × ${esc(i.description)}</b><label>Item status<select class="deliveryItemStatus" data-item-key="${esc(i.key)}" data-item-description="${esc(i.description)}" data-item-quantity="${esc(String(i.quantity))}"><option value="">Choose one…</option><option value="delivered" ${s.status==='delivered'?'selected':''}>Delivered to customer</option><option value="owed" ${s.status==='owed'?'selected':''}>Owed to customer — not on truck</option><option value="backordered" ${s.status==='backordered'?'selected':''}>Backordered — owed to customer</option>${noItem}</select></label><label class="deliveryItemNoteWrap" data-note-wrap="${esc(i.key)}" ${['owed','backordered'].includes(s.status)?'':'hidden'}>Follow-up note<input class="deliveryItemNote" data-item-note="${esc(i.key)}" value="${esc(note)}" placeholder="Who should follow up, or when it is expected"></label></div>`}).join('');
+  const owedSummary=items=>items.filter(i=>['owed','backordered'].includes(i.status)).map(i=>`${i.quantity} × ${i.description} — ${i.status==='backordered'?'backordered':'owed to customer'}: ${i.note}`).join(' · ');
+  const initialOwedSummary=owedSummary(savedItemStatuses);
+  const existingExceptionNotes=String(w.delivery_exception_notes||'').trim();
+  const exceptionNotes=initialOwedSummary&&existingExceptionNotes.includes(initialOwedSummary)?existingExceptionNotes:[existingExceptionNotes,initialOwedSummary].filter(Boolean).join(' · ');
   const startStep=deliveryReadyStep(w);
   $('#jobDetail').innerHTML=`
   <div class="delivery-wizard">
@@ -117,21 +130,19 @@ function renderDeliveryWizard(x){
     </section>
 
     <section class="delivery-step" data-dstep="3">
-      <div class="panel wizard-card"><div class="step-kicker">STEP 3 · VERIFY INCLUDED ITEMS</div><h1>Check every item.</h1>
-      <label class="confirm-tile"><input type="checkbox" class="deliveryPackage"> Promo Step is here</label>
-      <label class="confirm-tile"><input type="checkbox" class="deliveryPackage"> Frog Ease Start-Up Kit is here</label>
-      ${orderItemChecks}
-      <label>Cover lifter<input id="deliveryLifter" value="${esc(lifter)}" placeholder="Spa Ease 100 or replacement model"></label>
-      <label class="confirm-tile"><input type="checkbox" class="deliveryPackage"> Cover lifter / accessory status verified</label>
-      <button type="button" class="primary huge" data-dnext>ALL ITEMS VERIFIED → CONTINUE</button></div>
+      <div class="panel wizard-card"><div class="step-kicker">STEP 3 · CHECK THE ITEMS</div><h1>Tell us what happened to each item.</h1>
+      <p>Mark each item delivered, owed, or backordered. If something is missing, mark it owed so the office can follow up. You can still complete the delivery.</p>
+      <div id="deliveryItemChecklist">${itemInputs}</div>
+      <label>Cover lifter / accessory details<input id="deliveryLifter" value="${esc(lifter)}" placeholder="Name the cover lifter, or leave blank if none"></label>
+      <button type="button" class="primary huge" data-dnext>SAVE ITEM STATUS → CONTINUE</button></div>
     </section>
 
     <section class="delivery-step" data-dstep="4">
       <div class="panel wizard-card"><div class="step-kicker">STEP 4 · DAMAGE / BACKORDERS</div><h1>Stop and look around.</h1>
-      <p>Any damage to the spa, customer property, missing item, backorder, or anything HTFO needs to know?</p>
-      <label class="confirm-tile"><input type="radio" name="deliveryDamage" value="no"> NO PROBLEMS</label>
-      <label class="confirm-tile"><input type="radio" name="deliveryDamage" value="yes"> YES — DOCUMENT A PROBLEM</label>
-      <label>NOTES / DAMAGE / BACKORDER DETAILS<textarea id="deliveryNotes" rows="5">${esc(w.delivery_exception_notes||'')}</textarea></label>
+      <p>Check the spa and customer property. Missing items marked owed above will be included in this follow-up.</p>
+      <label class="confirm-tile"><input type="radio" name="deliveryDamage" value="no" ${initialOwedSummary?'':'checked'}> NO OTHER PROBLEMS</label>
+      <label class="confirm-tile"><input type="radio" name="deliveryDamage" value="yes" ${initialOwedSummary?'checked':''}> YES — DAMAGE OR ITEM FOLLOW-UP</label>
+      <label>NOTES FOR THE OFFICE<textarea id="deliveryNotes" rows="5">${esc(exceptionNotes)}</textarea></label>
       <button type="button" class="primary huge" data-dnext>SAVE REVIEW → CONTINUE</button></div>
     </section>
 
@@ -155,15 +166,15 @@ function renderDeliveryWizard(x){
       <div class="panel wizard-card"><div class="handoff">HAND THE PHONE TO THE CUSTOMER</div><div class="step-kicker">STEP 7 · CUSTOMER REVIEW</div>
       <h1>Please review your delivery.</h1>
       <p><b>Customer:</b> ${esc(w.customer_name||'')}<br><b>Address:</b> ${esc(addrText)}<br><b>Spa:</b> ${esc([brand,model].filter(Boolean).join(' '))}</p>
-      <p><b>Serial:</b> <span id="deliveryReviewSerial"></span><br><b>Cover lifter:</b> <span id="deliveryReviewLifter"></span><br><b>Order items:</b><br>${orderReview}<br><b>Notes:</b> <span id="deliveryReviewNotes"></span></p>
+      <p><b>Serial:</b> <span id="deliveryReviewSerial"></span><br><b>Cover lifter:</b> <span id="deliveryReviewLifter"></span><br><b>Item status:</b><br><span id="deliveryReviewItems">${itemReview()}</span><br><b>Notes:</b> <span id="deliveryReviewNotes"></span></p>
       <label class="confirm-tile"><input type="checkbox" id="deliveryCustomerReviewed" ${w.delivery_customer_reviewed?'checked':''}> I HAVE REVIEWED THIS DELIVERY INFORMATION</label>
       <button type="button" class="primary huge" data-dnext>I HAVE REVIEWED → CONTINUE</button></div>
     </section>
 
     <section class="delivery-step customer-screen" data-dstep="8">
       <div class="panel wizard-card"><div class="step-kicker">STEP 8 · CUSTOMER ACKNOWLEDGEMENT</div><h1>Please read this statement.</h1>
-      <div class="acceptance-box">I acknowledge receipt of the merchandise and accessories listed above and confirm that they were delivered to me. I have reviewed the delivery information and any delivery notes shown above.</div>
-      <label class="confirm-tile"><input type="checkbox" id="deliveryAcceptance" ${w.delivery_acceptance_confirmed?'checked':''}> I ACCEPT AND ACKNOWLEDGE RECEIPT</label>
+      <div class="acceptance-box">I acknowledge receipt of items marked Delivered. Items marked Owed to customer or Backordered were not delivered and remain due to me. I have reviewed the delivery information and any follow-up notes shown above.</div>
+      <label class="confirm-tile"><input type="checkbox" id="deliveryAcceptance" ${w.delivery_acceptance_confirmed?'checked':''}> I ACKNOWLEDGE ITEMS DELIVERED AND ITEMS STILL OWED</label>
       <button type="button" class="primary huge" data-dnext>ACCEPT & CONTINUE</button></div>
     </section>
 
@@ -185,6 +196,10 @@ function renderDeliveryWizard(x){
 
   let step=startStep, signatureMoved=false, signatureAccepted=Boolean(w.delivery_signature_accepted&&w.delivery_signature_data);
   const steps=[...document.querySelectorAll('.delivery-step')];
+  $('.deliveryItemStatus').forEach(select=>select.addEventListener('change',()=>{
+    const wrap=$('[data-note-wrap="'+select.dataset.itemKey+'"]');
+    if(wrap)wrap.hidden=!['owed','backordered'].includes(select.value);
+  }));
   function showStep(n){
     step=Math.max(1,Math.min(10,n));
     steps.forEach(el=>el.classList.toggle('active',Number(el.dataset.dstep)===step));
@@ -193,6 +208,7 @@ function renderDeliveryWizard(x){
     if(step===7){
       $('#deliveryReviewSerial').textContent=$('#deliverySerial').value||'Missing';
       $('#deliveryReviewLifter').textContent=$('#deliveryLifter').value||'None';
+      $('#deliveryReviewItems').innerHTML=itemReview();
       $('#deliveryReviewNotes').textContent=$('#deliveryNotes').value||'No issues noted.';
     }
     if(step===10)renderDeliveryFinal();
@@ -207,8 +223,21 @@ function renderDeliveryWizard(x){
         await saveDeliveryProgress({correct_spa:true,serial_number:serial});showStep(3);return;
       }
       if(step===3){
-        if($$('.deliveryPackage').some(x=>!x.checked))return alert('Confirm every included item before continuing.');
-        await saveDeliveryProgress({package_confirmed:true,cover_lifter:$('#deliveryLifter').value.trim()});showStep(4);return;
+        const statuses=$('.deliveryItemStatus').map(select=>{
+          const status=select.value,key=select.dataset.itemKey,noteField=$('[data-item-note="'+key+'"]');
+          let note=noteField?.value.trim()||'';
+          if(!status)return null;
+          if(status==='owed'&&!note)note='Not on the delivery truck. Office follow-up required.';
+          if(status==='backordered'&&!note)note='Backordered. Arrange delivery when received.';
+          return {key,description:select.dataset.itemDescription,quantity:Number(select.dataset.itemQuantity)||1,status,note};
+        });
+        if(statuses.some(s=>!s))return alert('Choose a status for every item: delivered, owed, backordered, or not included.');
+        const summary=owedSummary(statuses),prior=String(currentJob.delivery_exception_notes||'').trim();
+        const notes=summary&& !prior.includes(summary)?[prior,summary].filter(Boolean).join(' · '):prior;
+        await saveDeliveryProgress({package_confirmed:true,cover_lifter:$('#deliveryLifter').value.trim(),item_statuses:statuses,exception_notes:notes});
+        savedStatusByKey.clear();statuses.forEach(s=>savedStatusByKey.set(s.key,s));
+        if(summary){const yes=$('[name=deliveryDamage][value="yes"]');if(yes)yes.checked=true;$('#deliveryNotes').value=notes}
+        showStep(4);return;
       }
       if(step===4){
         const choice=document.querySelector('[name=deliveryDamage]:checked');if(!choice)return alert('Choose NO PROBLEMS or YES.');
@@ -271,10 +300,12 @@ function renderDeliveryWizard(x){
     signatureAccepted=true;$('#deliverySignatureStatus').textContent='SIGNATURE ACCEPTED ✓';$('#deliverySignatureStatus').classList.add('ok');
   };
   function renderDeliveryFinal(){
+    const itemStatuses=Array.isArray(currentJob.delivery_item_statuses)?currentJob.delivery_item_statuses:[];
+    const itemsAccounted=deliveryItems.every(item=>itemStatuses.some(status=>String(status.key)===item.key));
     const checks=[
       ['Correct spa verified',Boolean(currentJob.delivery_correct_spa)],
       ['Serial number entered',Boolean(String(currentJob.delivery_serial_number||'').trim())],
-      ['Included items verified',Boolean(currentJob.delivery_package_confirmed)],
+      ['Every item marked delivered or owed',Boolean(currentJob.delivery_package_confirmed&&itemsAccounted)],
       ['Damage / backorder review',Boolean(currentJob.delivery_damage_reviewed)],
       ['Proof photo',Boolean(currentJob.delivery_proof_photo)],
       ['Happy picture',Boolean(currentJob.delivery_happy_photo)],

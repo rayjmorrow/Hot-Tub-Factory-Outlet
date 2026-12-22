@@ -37,16 +37,22 @@
 
   function renderDeliveryOrder(x,w){
     if(String(w.job_type||'').toLowerCase()!=='delivery')return '';
-    const standard=['Cover Lifter — Spa Ease 100','Promo Step','Frog Ease Start-Up Kit'];
     const actual=Array.isArray(x.deliveryOrderItems)?x.deliveryOrderItems:[];
-    const descriptions=actual.map(i=>String(i.description||'').trim()).filter(Boolean);
-    const rows=[...descriptions];
-    standard.forEach(s=>{if(!descriptions.some(d=>d.toLowerCase().includes(s.split(' — ')[0].toLowerCase())||d.toLowerCase().includes(s.toLowerCase())))rows.push(s)});
+    const statuses=Array.isArray(w.delivery_item_statuses)?w.delivery_item_statuses:[];
+    const statusByKey=new Map(statuses.map(i=>[String(i.key),i]));
+    const standard=[
+      {key:'cover-lifter',description:'Cover lifter / accessory'+(w.delivery_cover_lifter?' — '+w.delivery_cover_lifter:''),quantity:1},
+      {key:'promo-step',description:'Promo Step',quantity:1},
+      {key:'frog-ease-kit',description:'Frog Ease Start-Up Kit (chem kit)',quantity:1}
+    ];
+    const items=[...standard,...actual.map(i=>({key:'order-'+i.id,description:String(i.description||'Order item'),quantity:Number(i.quantity)||1}))];
+    const label=s=>s==='delivered'?'DELIVERED':s==='owed'?'OWED TO CUSTOMER':s==='backordered'?'BACKORDERED — OWED TO CUSTOMER':s==='not_included'?'NOT INCLUDED':'NOT CHECKED';
     return `<div class="card" id="woDeliveryOrderBox">
-      <div class="row between wrap"><div><h3 style="margin:.2rem 0">Delivery Order</h3><div class="muted">${x.deliveryOrder?.order_number?esc(x.deliveryOrder.order_number):'Linked delivery package'}</div></div><span class="pill">DELIVERY</span></div>
-      <div style="margin-top:.7rem"><b>Components to deliver</b></div>
-      ${rows.map(v=>`<div class="item"><b>✓ ${esc(v)}</b></div>`).join('')||'<p class="muted">No delivery components recorded.</p>'}
-      <div class="muted" style="margin-top:.65rem">Delivery team verifies these items in the 10-step Delivery Loop before customer sign-off.</div>
+      <div class="row between wrap"><div><h3 style="margin:.2rem 0">Delivery Items & Follow-up</h3><div class="muted">${x.deliveryOrder?.order_number?esc(x.deliveryOrder.order_number):'Linked delivery package'}</div></div><span class="pill">DELIVERY</span></div>
+      <div style="margin-top:.7rem"><b>Customer items</b></div>
+      ${items.map(i=>{const s=statusByKey.get(i.key);return `<div class="item"><b>${esc(String(i.quantity))} × ${esc(i.description)} · ${esc(label(s?.status))}</b>${s?.note&&['owed','backordered'].includes(s.status)?`<div class="muted">Office follow-up: ${esc(s.note)}</div>`:''}</div>`}).join('')}
+      ${statuses.length?'':'<p class="muted">Delivery item status has not been recorded yet.</p>'}
+      <div class="muted" style="margin-top:.65rem">Items marked owed or backordered remain due to the customer and need office follow-up.</div>
     </div>`;
   }
 

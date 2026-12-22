@@ -84,6 +84,7 @@ export async function initServiceDb(){
     ALTER TABLE service_work_orders ADD COLUMN IF NOT EXISTS pickup_required BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE service_work_orders ADD COLUMN IF NOT EXISTS schedule_override BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE service_work_orders ADD COLUMN IF NOT EXISTS scheduling_note TEXT;
+    ALTER TABLE service_work_orders ADD COLUMN IF NOT EXISTS delivery_item_statuses JSONB NOT NULL DEFAULT '[]'::jsonb;
     CREATE INDEX IF NOT EXISTS idx_service_work_orders_schedule ON service_work_orders (scheduled_start);
     CREATE INDEX IF NOT EXISTS idx_service_work_orders_customer ON service_work_orders (customer_id);
 

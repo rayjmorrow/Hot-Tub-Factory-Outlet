@@ -32,6 +32,20 @@ function canAccessWorkOrder(req,w){
 }
 function clean(v){return v==null?null:String(v).trim()}
 function bool(v){return v===true||v===1||v==='1'||String(v).toLowerCase()==='true'}
+function normalizeDeliveryItems(value){
+  if(!Array.isArray(value)||value.length>100)throw new Error('Choose a status for each delivery item.');
+  const seen=new Set();
+  return value.map(item=>{
+    const key=String(item?.key||'').trim(),description=String(item?.description||'').trim().slice(0,240);
+    const quantity=Math.max(1,Math.min(999,Number(item?.quantity)||1));
+    const status=String(item?.status||'').trim().toLowerCase();
+    const note=String(item?.note||'').trim().slice(0,500);
+    if(!/^(promo-step|frog-ease-kit|cover-lifter|order-[1-9][0-9]*)$/.test(key)||!description||!['delivered','owed','backordered','not_included'].includes(status)||seen.has(key))throw new Error('Delivery item checklist is invalid. Review each item and try again.');
+    if(status==='not_included'&&key!=='cover-lifter')throw new Error('Only the cover lifter can be marked not included.');
+    if((status==='owed'||status==='backordered')&&!note)throw new Error('Add a follow-up note for every item marked owed or backordered.');
+    seen.add(key);return {key,description,quantity,status,note};
+  });
+}
 
 mountServiceEvidence(router,{auth,canManage,canAccessWorkOrder});
 
@@ -96,6 +110,7 @@ router.patch('/field/deliveries/:id/progress',auth,async(req,res)=>{
     delivery_proof_photo=coalesce($11,delivery_proof_photo),
     delivery_happy_photo=coalesce($12,delivery_happy_photo),
     delivery_signature_data=coalesce($13,delivery_signature_data),
+    delivery_item_statuses=coalesce($14::jsonb,delivery_item_statuses),
     updated_at=NOW()
     WHERE id=$1 RETURNING *`,[
       req.params.id,
@@ -110,7 +125,8 @@ router.patch('/field/deliveries/:id/progress',auth,async(req,res)=>{
       b.signature_accepted===undefined?null:bool(b.signature_accepted),
       b.proof_photo===undefined?null:String(b.proof_photo||''),
       b.happy_photo===undefined?null:String(b.happy_photo||''),
-      b.signature_data===undefined?null:String(b.signature_data||'')
+      b.signature_data===undefined?null:String(b.signature_data||''),
+      b.item_statuses===undefined?null:JSON.stringify(normalizeDeliveryItems(b.item_statuses))
     ])).rows[0];
   res.json(r);
 });
@@ -131,6 +147,18 @@ router.post('/field/deliveries/:id/complete',auth,async(req,res)=>{
   if(!w.delivery_customer_reviewed)missing.push('customer review');
   if(!w.delivery_acceptance_confirmed)missing.push('customer acknowledgement');
   if(!w.delivery_signature_accepted||!w.delivery_signature_data)missing.push('accepted customer signature');
+  const itemStatuses=Array.isArray(w.delivery_item_statuses)?w.delivery_item_statuses:[];
+  if(itemStatuses.length){
+    const byKey=new Map(itemStatuses.map(item=>[String(item.key),item]));
+    const required=[['promo-step','Promo Step'],['frog-ease-kit','Frog Ease Start-Up Kit'],['cover-lifter','Cover lifter / accessory']];
+    if(w.customer_order_id){
+      const orderRows=(await q('SELECT id,description,quantity FROM service_customer_order_items WHERE order_id=$1 ORDER BY id',[w.customer_order_id])).rows;
+      for(const item of orderRows)required.push(['order-'+item.id,String(item.description||'Order item')]);
+    }
+    const unresolved=required.filter(([key])=>!byKey.has(key));
+    if(unresolved.length)missing.push('status for '+unresolved.map(x=>x[1]).join(', '));
+    if(itemStatuses.some(item=>(item.status==='owed'||item.status==='backordered')&&!String(item.note||'').trim()))missing.push('follow-up note for owed items');
+  }
   if(missing.length)return res.status(409).json({error:'Delivery cannot be completed. Missing: '+missing.join(', '),missing});
 
   const actor=req.user?.name||req.user?.username||'Delivery';
