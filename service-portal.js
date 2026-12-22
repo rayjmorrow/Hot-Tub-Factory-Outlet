@@ -51,10 +51,26 @@ async function spaBalancePanel(host,query){
  const valid=()=>container.isConnected&&user===currentServiceUser;
  try{
   const rows=await api('/crm/v1/operations/spa-balances?'+query);
+  const customerId=new URLSearchParams(query).get('customer');
+  let legacyRows=[];
+  if(!rows.length&&customerId){
+   try{
+    const existing=await api('/customers/'+encodeURIComponent(customerId)+'/orders');
+    legacyRows=(existing.orders||[]).filter(o=>String(o.source||'')==='legacy_signed_sale'||/^LEGACY-PAPER-/i.test(String(o.order_number||'')));
+   }catch(e){console.warn('Unable to check imported paper sales',e)}
+  }
   if(!valid())return;
   container.innerHTML='<div class="row between wrap"><strong>Sales agreements</strong><button type="button" class="secondary">Refresh</button></div>';
   container.querySelector('button').onclick=()=>spaBalancePanel(host,query);
-  if(!rows.length)container.append('No signed or paper-signed agreement found. Check Sales CRM before scheduling.');
+  if(!rows.length&&!legacyRows.length)container.append('No signed or paper-signed agreement found. Check Sales CRM before scheduling.');
+  for(const o of legacyRows){
+   const box=document.createElement('div');box.style.cssText='padding:12px 0;border-top:1px solid #ccdce6;margin-top:10px';
+   const items=(o.items||[]).map(i=>`${Number(i.quantity)||1} × ${i.description}`);
+   const details=items.join(' · ');
+   const total=Number(o.total_amount)||0,paid=Number(o.amount_paid)||0,balance=Math.max(0,total-paid);
+   box.innerHTML='<b>'+esc(o.order_number||'Imported paper sale')+' · Paper-signed sale</b><p>Imported from the existing signed contract. This is the delivery sales order.</p><p>Total '+money(total)+' · Paid '+money(paid)+' · Balance '+money(balance)+'</p>'+(details?'<p><b>Product and items:</b> '+esc(details)+'</p>':'');
+   container.append(box);
+  }
   for(const d of rows){
    const box=document.createElement('div');box.style.cssText='padding:12px 0;border-top:1px solid #ccdce6;margin-top:10px';
    const saleItems=[d.manufacturer_add_ons,d.cover_lift_model,d.step_model,d.accessories].filter(Boolean);
