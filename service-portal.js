@@ -648,6 +648,10 @@ function mountVincentCorner(){
   $('#vincentCornerStart').onclick=()=>{if($('#workDialog')?.open){alert('Finish or close the current service form before starting another.');return}panel.hidden=true;toggle.setAttribute('aria-expanded','false');startVincentServiceCall()};
 }
 mountVincentCorner();
+const vincentWorkDialog=$('#workDialog');
+vincentWorkDialog?.addEventListener('close',()=>{const root=$('#vincentCornerToggle')?.closest('.vincent-corner');if(root)root.hidden=Boolean($('#app')?.hidden)});
+const vincentOriginalOpenWorkDialog=openWorkDialog;
+openWorkDialog=async function(...args){const root=$('#vincentCornerToggle')?.closest('.vincent-corner');if(root)root.hidden=true;try{return await vincentOriginalOpenWorkDialog(...args)}catch(e){if(root)root.hidden=Boolean($('#app')?.hidden);throw e}};
 const vincentOriginalShowApp=showApp;
 showApp=function(...args){vincentOriginalShowApp(...args);const root=$('#vincentCornerToggle')?.closest('.vincent-corner');if(root)root.hidden=false};
 const vincentOriginalLogout=logout;
