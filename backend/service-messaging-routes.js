@@ -3,6 +3,7 @@ import express from 'express';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { q } from './service-db.js';
+import { ensureServiceCustomerEmails } from './service-email-routes.js';
 
 const router=express.Router();
 const clean=v=>v==null?null:String(v).trim();
@@ -148,6 +149,58 @@ router.post('/service-messaging/alert-settings/test',auth,manager,async(req,res)
   const ok=await sendAlertSms(to,'HTFO Operations CRM test alert. Service-text notifications are configured.');
   if(!ok)return res.status(502).json({error:'Twilio could not send the test alert'});
   res.json({ok:true});
+}catch(e){res.status(500).json({error:e.message})}});
+
+router.get('/service-messaging/attention',auth,async(req,res)=>{try{
+  const role=String(req.user?.role||'').toLowerCase(),name=String(req.user?.name||req.user?.username||'');
+  if(!['admin','owner','manager','service_manager'].includes(role)&&!/^rick(?:$|\b)/i.test(name))return res.status(403).json({error:'Rick or service manager access required'});
+  await ensure();await ensureServiceCustomerEmails();
+  const [requests,texts,emails,unscheduled,parts]=await Promise.all([
+    q(`SELECT r.id,r.customer_id,concat_ws(' ',c.first_name,c.last_name) customer_name,c.phone,c.email,
+      r.complaint,r.status,r.created_at,r.updated_at,r.manager_note,r.work_order_id,w.work_order_number,w.status work_order_status,w.scheduled_start,
+      GREATEST(COALESCE((SELECT MAX(m.created_at) FROM service_customer_messages m WHERE m.customer_id=c.id AND m.direction='outbound' AND m.created_at>=r.created_at),'-infinity'::timestamptz),
+               COALESCE((SELECT MAX(e.created_at) FROM service_customer_emails e WHERE e.customer_id=c.id AND e.direction='outbound' AND e.created_at>=r.created_at),'-infinity'::timestamptz)) last_staff_contact_at
+      FROM service_requests r JOIN service_customers c ON c.id=r.customer_id
+      LEFT JOIN service_work_orders w ON w.id=r.work_order_id
+      WHERE lower(coalesce(r.status,'')) NOT IN ('completed','cancelled','canceled','closed','fulfilled')
+        AND (r.work_order_id IS NULL OR w.scheduled_start IS NULL)
+      ORDER BY r.created_at ASC LIMIT 150`),
+    q(`WITH latest AS (
+      SELECT DISTINCT ON (customer_id) customer_id,body,direction,status,created_at
+      FROM service_customer_messages WHERE customer_id IS NOT NULL ORDER BY customer_id,created_at DESC,id DESC
+    ), unread AS (
+      SELECT customer_id,COUNT(*)::int unread_count FROM service_customer_messages
+      WHERE customer_id IS NOT NULL AND direction='inbound' AND read_at IS NULL GROUP BY customer_id
+    )
+    SELECT l.customer_id,concat_ws(' ',c.first_name,c.last_name) customer_name,c.phone,c.email,
+      l.body latest_message,l.direction latest_direction,l.status latest_status,l.created_at latest_at,coalesce(u.unread_count,0)::int unread_count
+    FROM latest l JOIN service_customers c ON c.id=l.customer_id LEFT JOIN unread u ON u.customer_id=l.customer_id
+    WHERE l.direction='inbound' OR coalesce(u.unread_count,0)>0 ORDER BY l.created_at ASC LIMIT 150`),
+    q(`WITH latest AS (
+      SELECT DISTINCT ON (customer_id) customer_id,subject,body,direction,status,created_at
+      FROM service_customer_emails ORDER BY customer_id,created_at DESC,id DESC
+    ), unread AS (
+      SELECT customer_id,COUNT(*)::int unread_count FROM service_customer_emails
+      WHERE direction='inbound' AND read_at IS NULL GROUP BY customer_id
+    )
+    SELECT l.customer_id,concat_ws(' ',c.first_name,c.last_name) customer_name,c.phone,c.email,
+      l.subject,l.body latest_message,l.direction latest_direction,l.status latest_status,l.created_at latest_at,coalesce(u.unread_count,0)::int unread_count
+    FROM latest l JOIN service_customers c ON c.id=l.customer_id LEFT JOIN unread u ON u.customer_id=l.customer_id
+    WHERE l.direction='inbound' OR coalesce(u.unread_count,0)>0 ORDER BY l.created_at ASC LIMIT 150`),
+    q(`SELECT w.id,w.work_order_number,w.customer_id,concat_ws(' ',c.first_name,c.last_name) customer_name,c.phone,c.email,
+      w.job_type,w.status,w.priority,w.complaint,w.created_at,w.assigned_to,w.assigned_team,e.brand,e.model,e.serial_number
+      FROM service_work_orders w JOIN service_customers c ON c.id=w.customer_id
+      LEFT JOIN service_equipment e ON e.id=w.equipment_id
+      WHERE w.scheduled_start IS NULL AND lower(coalesce(w.status,'')) NOT IN ('completed','cancelled','canceled','closed','done')
+      ORDER BY w.created_at ASC LIMIT 150`),
+    q(`SELECT pr.id,pr.work_order_id,w.work_order_number,concat_ws(' ',c.first_name,c.last_name) customer_name,
+      p.description,p.supplier,p.supplier_part_number,p.manufacturer_part_number,pr.requested_quantity,pr.status,pr.notes,pr.requested_by,pr.created_at
+      FROM service_part_requests pr JOIN service_parts p ON p.id=pr.part_id
+      JOIN service_work_orders w ON w.id=pr.work_order_id JOIN service_customers c ON c.id=w.customer_id
+      WHERE lower(pr.status) IN ('requested','approved') ORDER BY pr.created_at ASC LIMIT 150`)
+  ]);
+  const contactDue=requests.rows.map(x=>({...x,needs_contact:!x.last_staff_contact_at}));
+  res.set('Cache-Control','no-store').json({as_of:new Date().toISOString(),service_requests:contactDue,unanswered_texts:texts.rows,unanswered_emails:emails.rows,unscheduled_work_orders:unscheduled.rows,parts_needing_order:parts.rows});
 }catch(e){res.status(500).json({error:e.message})}});
 
 router.get('/service-messaging/inbox',auth,async(req,res)=>{try{
