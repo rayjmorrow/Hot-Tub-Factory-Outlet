@@ -65,3 +65,10 @@
 .vincent-service-guide p{margin:9px 0;line-height:1.45}
 .vincent-service-guide .muted{font-size:13px}
 #vincentDictateComplaint{margin:-2px 0 10px;min-height:44px}
+
+.vincent-corner{position:fixed;right:14px;bottom:14px;z-index:30;display:grid;justify-items:end;gap:8px}
+.vincent-corner-toggle{display:flex;align-items:center;gap:8px;background:#0b314f;color:#fff;border:2px solid #fff;box-shadow:0 4px 16px #17202a44;border-radius:999px;padding:7px 14px 7px 7px}
+.vincent-corner-v{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:#bfead4;color:#123b32;font-size:21px;font-weight:950}
+.vincent-corner-panel{width:min(330px,calc(100vw - 28px));padding:14px;background:white;color:#17202a;border:1px solid #b8c9d9;border-radius:14px;box-shadow:0 8px 28px #17202a33}
+.vincent-corner-panel p{line-height:1.45}
+.vincent-corner-panel .muted{font-size:13px}
