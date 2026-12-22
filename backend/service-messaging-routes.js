@@ -39,7 +39,7 @@ export async function ensure(){
     id BIGSERIAL PRIMARY KEY,
     customer_id BIGINT REFERENCES service_customers(id) ON DELETE SET NULL,
     first_name TEXT NOT NULL,
-    phone TEXT NOT NULL,
+    phone TEXT,
     note TEXT NOT NULL,
     follow_up_recommendation TEXT,
     follow_up_due_at TIMESTAMPTZ,
@@ -246,7 +246,7 @@ router.post('/service-messaging/interaction-notes',auth,async(req,res)=>{try{
     VALUES($1,$2,$3,$4,$5,$6,$7,$8)
     ON CONFLICT(vega_request_id) DO UPDATE SET vega_request_id=EXCLUDED.vega_request_id
     RETURNING id,customer_id,first_name,phone,note,follow_up_recommendation,follow_up_due_at,follow_up_completed_at,created_by,created_at\`,
-    [customerId,customer?.first_name||firstName,customer?.phone||phone,note,follow||null,b.follow_up_due_at||null,req.user?.name||req.user?.username||'HTFO Staff',String(req.get('x-vega-request-id')||'')||null])).rows[0];
+    [customerId,customer?.first_name||firstName,customer?.phone||phone||null,note,follow||null,b.follow_up_due_at||null,req.user?.name||req.user?.username||'HTFO Staff',String(req.get('x-vega-request-id')||'')||null])).rows[0];
   res.status(201).json(saved);
 }catch(e){res.status(500).json({error:'Unable to save the interaction note'})}});
 
