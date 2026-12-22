@@ -2,7 +2,8 @@ import {timingSafeEqual} from 'node:crypto';
 
 const READ_ROUTES = [
   /^\/api\/service\/(?:me|business-rules|dashboard(?:\/receivables)?)$/,
-  /^\/api\/service\/customers(?:\/archived\/list|\/\d+)?$/,
+  /^\/api\/service\/customers(?:\/archived\/list|\/\d+|\/\d+\/payment-method)?$/,
+  /^\/api\/service\/payment-readiness\/\d+$/,
   /^\/api\/service\/work-orders(?:\/\d+\/detail)?$/,
   /^\/api\/service\/crm\/v1\/(?:me|dashboard|staff|today|payment-request-status)$/,
   /^\/api\/service\/crm\/v1\/leads(?:\/[^/]+)?$/,
@@ -22,8 +23,12 @@ export function allowedRead(path){
 }
 
 export function allowedAction(method,path,confirmation){
-  return method==='POST'
-    && path==='/api/service/work-orders'
-    && confirmation==='work-order-create'
-    && process.env.VEGA_ALLOW_SERVICE_REQUEST_CREATE==='true';
+  if(method!=='POST')return false;
+  if(path==='/api/service/work-orders')
+    return confirmation==='work-order-create'&&process.env.VEGA_ALLOW_SERVICE_REQUEST_CREATE==='true';
+  if(/^\\/api\\/service\\/customers\\/\\d+\\/payment-authorization-link$/.test(path))
+    return confirmation==='payment-auth-link-create'&&process.env.VEGA_ALLOW_SERVICE_AUTH_LINKS==='true';
+  if(/^\\/api\\/service\\/customers\\/\\d+\\/(?:messages|emails)$/.test(path))
+    return confirmation==='payment-auth-link-send'&&process.env.VEGA_ALLOW_SERVICE_AUTH_LINKS==='true';
+  return false;
 }
