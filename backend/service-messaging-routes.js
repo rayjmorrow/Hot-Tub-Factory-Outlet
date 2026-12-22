@@ -41,6 +41,8 @@ export async function ensure(){
     first_name TEXT NOT NULL,
     phone TEXT,
     note TEXT NOT NULL,
+    customer_payment_proof_reference TEXT,
+    manufacturer_warranty_proof_reference TEXT,
     follow_up_recommendation TEXT,
     follow_up_due_at TIMESTAMPTZ,
     follow_up_completed_at TIMESTAMPTZ,
@@ -50,6 +52,8 @@ export async function ensure(){
   )\`);
   await q('CREATE INDEX IF NOT EXISTS idx_service_interaction_notes_customer ON service_interaction_notes(customer_id,created_at DESC)');
   await q('CREATE INDEX IF NOT EXISTS idx_service_interaction_notes_phone ON service_interaction_notes(phone,created_at DESC)');
+  await q('ALTER TABLE service_interaction_notes ADD COLUMN IF NOT EXISTS customer_payment_proof_reference TEXT');
+  await q('ALTER TABLE service_interaction_notes ADD COLUMN IF NOT EXISTS manufacturer_warranty_proof_reference TEXT');
   await q(`CREATE TABLE IF NOT EXISTS service_message_alert_settings(
     id INT PRIMARY KEY DEFAULT 1 CHECK(id=1),
     enabled BOOLEAN NOT NULL DEFAULT FALSE,
@@ -226,7 +230,7 @@ router.get('/service-messaging/attention',auth,async(req,res)=>{try{
 
 router.get('/service-messaging/interaction-notes',auth,async(req,res)=>{try{
   const term=clean(req.query.q)||'',customerId=clean(req.query.customer_id)||'';
-  const rows=(await q(\`SELECT id,customer_id,first_name,phone,note,follow_up_recommendation,follow_up_due_at,follow_up_completed_at,created_by,created_at
+  const rows=(await q(\`SELECT id,customer_id,first_name,phone,note,customer_payment_proof_reference,manufacturer_warranty_proof_reference,follow_up_recommendation,follow_up_due_at,follow_up_completed_at,created_by,created_at
     FROM service_interaction_notes
     WHERE ($1='' OR customer_id=$2::bigint OR phone ILIKE $3 OR lower(first_name) LIKE lower($4))
     ORDER BY created_at DESC LIMIT 100\`,[term,customerId||null,'%'+term+'%','%'+term+'%'])).rows;
@@ -234,10 +238,10 @@ router.get('/service-messaging/interaction-notes',auth,async(req,res)=>{try{
 }catch(e){res.status(500).json({error:'Unable to read customer interaction notes'})}});
 router.post('/service-messaging/interaction-notes',auth,async(req,res)=>{try{
   const b=req.body||{},customerId=b.customer_id==null||b.customer_id===''?null:Number(b.customer_id);
-  const firstName=clean(b.first_name)||'',phone=clean(b.phone)||'',note=clean(b.note)||'',follow=clean(b.follow_up_recommendation)||'';
+  const firstName=clean(b.first_name)||'',phone=clean(b.phone)||'',note=clean(b.note)||'',follow=clean(b.follow_up_recommendation)||'',customerProof=clean(b.customer_payment_proof_reference)||'',manufacturerProof=clean(b.manufacturer_warranty_proof_reference)||'';
   if(customerId!==null&&(!Number.isSafeInteger(customerId)||customerId<1))return res.status(400).json({error:'Invalid customer selection'});
   if(note.length<3||note.length>12000)return res.status(400).json({error:'Conversation note must be between 3 and 12,000 characters'});
-  if(follow.length>1000)return res.status(400).json({error:'Follow-up recommendation is too long'});
+  if(follow.length>1000)return res.status(400).json({error:'Follow-up recommendation is too long'});\n  if(customerProof.length>500||manufacturerProof.length>500)return res.status(400).json({error:'Payment proof reference is too long'});
   if(!customerId&&(!firstName||phone.replace(/\D/g,'').length<7))return res.status(400).json({error:'For an unfiled contact, enter first name and a valid phone number'});
   let customer=null;
   if(customerId){
@@ -248,7 +252,7 @@ router.post('/service-messaging/interaction-notes',auth,async(req,res)=>{try{
     VALUES($1,$2,$3,$4,$5,$6,$7,$8)
     ON CONFLICT(vega_request_id) DO UPDATE SET vega_request_id=EXCLUDED.vega_request_id
     RETURNING id,customer_id,first_name,phone,note,follow_up_recommendation,follow_up_due_at,follow_up_completed_at,created_by,created_at\`,
-    [customerId,customer?.first_name||firstName,customer?.phone||phone||null,note,follow||null,b.follow_up_due_at||null,req.user?.name||req.user?.username||'HTFO Staff',String(req.get('x-vega-request-id')||'')||null])).rows[0];
+    [customerId,customer?.first_name||firstName,customer?.phone||phone||null,note,customerProof||null,manufacturerProof||null,follow||null,b.follow_up_due_at||null,req.user?.name||req.user?.username||'HTFO Staff',String(req.get('x-vega-request-id')||'')||null])).rows[0];
   res.status(201).json(saved);
 }catch(e){res.status(500).json({error:'Unable to save the interaction note'})}});
 
