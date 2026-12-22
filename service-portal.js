@@ -639,7 +639,7 @@ function dictateVincentComplaint(){
 
 function mountVincentCorner(){
   if($('#vincentCornerToggle'))return;
-  const root=document.createElement('aside');root.className='vincent-corner';
+  const root=document.createElement('aside');root.className='vincent-corner';root.hidden=Boolean($('#app')?.hidden);
   root.innerHTML='<section class="vincent-corner-panel" id="vincentCornerPanel" hidden aria-label="Vincent service help"><div class="row between"><b>Vincent · Service guide</b><button type="button" class="secondary" id="vincentCornerClose" aria-label="Close Vincent help">×</button></div><p id="vincentCornerStep">I can guide the next service call step by step.</p><button type="button" class="primary" id="vincentCornerStart">Start a service call</button><p class="muted">You can type while you talk with the customer. Dictation and spoken prompts are optional.</p></section><button type="button" class="vincent-corner-toggle" id="vincentCornerToggle" aria-expanded="false" aria-controls="vincentCornerPanel"><span class="vincent-corner-v" aria-hidden="true">V</span><span>Vincent</span></button>';
   document.body.append(root);
   const panel=$('#vincentCornerPanel'),toggle=$('#vincentCornerToggle');
@@ -648,3 +648,7 @@ function mountVincentCorner(){
   $('#vincentCornerStart').onclick=()=>{if($('#workDialog')?.open){alert('Finish or close the current service form before starting another.');return}panel.hidden=true;toggle.setAttribute('aria-expanded','false');startVincentServiceCall()};
 }
 mountVincentCorner();
+const vincentOriginalShowApp=showApp;
+showApp=function(...args){vincentOriginalShowApp(...args);const root=$('#vincentCornerToggle')?.closest('.vincent-corner');if(root)root.hidden=false};
+const vincentOriginalLogout=logout;
+logout=function(...args){vincentOriginalLogout(...args);const root=$('#vincentCornerToggle')?.closest('.vincent-corner');if(root)root.hidden=true};
