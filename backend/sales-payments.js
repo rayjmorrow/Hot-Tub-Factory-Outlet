@@ -438,12 +438,13 @@ export function salesPayments({
           'submitted',
           'funded',
           'bank reconciled',
+          'attest',
         ].includes(action)
       )
         fail('Unknown action');
       const finance = ['approved', 'submitted', 'funded', 'bank reconciled'].includes(action);
       const correction = ['refund', 'reversal', 'adjustment'].includes(action);
-      if ((finance || correction || action === 'recheck' || action === 'settlement') && !manager(user))
+      if ((finance || correction || action === 'recheck' || action === 'settlement' || action === 'attest') && !manager(user))
         fail('Management only', 403);
       if (action === 'check') {
         const a = await account(q, scope, user);
@@ -539,13 +540,33 @@ export function salesPayments({
           if (!e) fail('Receipt unavailable');
           return { a, body: receipt(a, e), parent: e.id, value: e.cents };
         }
-        if (a.customer.verify_prior)
+        if (a.customer.verify_prior && action !== 'attest')
           fail(
-            'Read-only review. Verify prior telephone payment amount, date and transaction reference first.',
+            'Read-only review. A manager must confirm an already-processed payment before the order can be edited.',
           );
         if (a.department === 'unassigned') a.department = b.department;
         if (merchantRouteForDepartment(a.department) !== 'sales') fail('Confirm the sales department');
         if (a.version !== b.version || a.balance !== b.balance) fail('Refresh balance before continuing');
+        if (action === 'attest') {
+          if (!manager(user) || !a.order_id || !a.customer.verify_prior || a.open || held(a) || !valid(amount) || amount !== a.balance || !safe(b.notes, 240) || !String(b.notes || '').trim() || b.confirmed !== true)
+            fail('Manager confirmation must cover the full remaining legacy balance and include a note.');
+          const paymentDate = date || today();
+          if (!/^\\d{4}-\\d\\d-\\d\\d$/.test(paymentDate) || paymentDate > today() || !Number.isFinite(Date.parse(paymentDate)) || new Date(paymentDate).toISOString().slice(0, 10) !== paymentDate)
+            fail('Check the payment date.');
+          const reference = safe(b.reference || '');
+          const e = await log(run, a, actor, {
+            kind: 'received', method: card, amount, date: paymentDate, reference, request,
+            verification: 'owner_attested', settlement: 'pending processor reconciliation',
+            details: { notes: safe(b.notes, 240), source: 'manager_attested_legacy_card_payment', payment_date_not_provided: !date, processor_reference_provided: Boolean(reference), authorized_by: actor, remaining: 0 },
+          });
+          await run(
+            "UPDATE service_customer_orders SET amount_paid=amount_paid+$2,status=CASE WHEN amount_paid+$2=total_amount AND status NOT IN ('shipped','delivered') THEN 'paid' ELSE status END,updated_at=now() WHERE id=$1",
+            [a.order_id, amount / 100],
+          );
+          await run('UPDATE sales_paper_review SET verify_prior=false WHERE order_id=$1', [a.order_id]);
+          await run("UPDATE crm_store_payment_links SET status='replaced' WHERE order_id=$1 AND status='pending'", [a.order_id]);
+          return { message: 'Payment recorded as received • Receipt #' + e.id + '. No card charge was made.' };
+        }
         if (correction) {
           const e = a.events.find((e) => String(e.id) === String(b.parent) && received(e));
           if (

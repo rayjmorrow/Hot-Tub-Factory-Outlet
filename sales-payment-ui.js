@@ -40,6 +40,8 @@ dialog.ht-ledger{margin:auto;width:min(650px,96vw);max-height:94dvh;box-sizing:b
         ['request', 'Send Payment Request', 'Text or email a private payment link'],
         ['record', 'Record Existing Payment', 'Already paid, cash, check or transfer'],
       ];
+      if (a.reviewPrior && a.manager)
+        choices.push(['attest', 'Confirm Prior Card Payment', 'Manager confirms it was processed · no new charge']);
       d.innerHTML = `<button style="float:right" aria-label="Close" id="close">✕</button><small>MAKE / RECORD PAYMENT</small><h2>${h(a.name)}</h2><small>Invoice ${h(a.number)} · ${h({ wexford_sales: 'Wexford Sales', monroeville_sales: 'Monroeville Sales', online_sales: 'Online Sales' }[a.department] || 'Confirm sales department')}</small>
  <div class="sums">${[
    ['Purchase total', a.total],
@@ -165,9 +167,11 @@ dialog.ht-ledger{margin:auto;width:min(650px,96vw);max-height:94dvh;box-sizing:b
           fin = action === 'finance',
           send = ['request', 'receipt'].includes(action),
           record = action === 'record',
+          attest = action === 'attest',
           bank = action === 'bank reconciled';
         const prev = a.events.find((e) => ['approved', 'submitted', 'funded'].includes(e.kind));
         if (correction) amount.value = '';
+        if (attest) amount.value = (a.balance / 100).toFixed(2);
         if (bank) amount.value = (Number(parent.details.expected ?? parent.cents) / 100).toFixed(2);
         if (fin && prev) amount.value = (Number(prev.cents) / 100).toFixed(2);
         g('#choices').hidden = true;
@@ -176,12 +180,13 @@ dialog.ht-ledger{margin:auto;width:min(650px,96vw);max-height:94dvh;box-sizing:b
   ${action === 'process' ? '<p>Sales merchant · Confirm the amount to open Authorize.Net. Enter card details only there.</p>' : ''}
   ${send ? `<label>Send by<select id="channel"><option value="email">Email</option><option value="sms">Text</option><option value="both">Both</option></select></label><small>${h(a.email)} · ${h(a.phone)}</small><p id="preview"></p>` : ''}
   ${record ? `<p>This records an existing payment and never charges a card.</p><label>Method<select id="method"><option value="Card — paid externally">Previously processed credit card · Sales</option><option>Cash</option><option>Check</option><option>Bank transfer</option>${a.manager ? '<option>Other</option>' : ''}</select></label><label hidden id="photo">Check photo (JPEG)<input type="file" accept="image/jpeg"></label>` : ''}
+  ${attest ? '<p><strong>Manager confirmation:</strong> records the full remaining balance as already received by credit card. No card is charged. Processor details can be reconciled later.</p><label><span><input type="checkbox" id="attestConfirm"> I confirm the card payment was already processed and received.</span></label>' : ''}
   ${fin ? `<p>Signed lender ${h(a.originalLender || 'not recorded')} · Current stage ${h(prev?.kind || 'none')}</p><label>Stage<select id="stage"><option value="approved">Approved</option><option value="submitted">Submitted for funding</option><option value="funded">Funded</option></select></label><label>Verified provider<input id="provider" value="${h(prev?.details.provider)}"></label><label><span><input type="checkbox" id="paperwork"> Financing agreements completed and verified</span></label><label>Fees ($)<input type="number" id="fees" step=".01" value="${(prev?.details.fees || 0) / 100}"></label><p>Enter gross financing above. Only funding credits the order.</p>` : ''}
   ${correction ? '<p>Enter an already completed external correction. This reduces recorded funds. No money will be sent.</p><label>Correction<select id="stage"><option value="refund">Refund</option><option value="reversal">Reversal</option><option value="adjustment">Downward adjustment</option></select></label>' : ''}
- ${record || fin || correction || bank ? '<label>Actual date<input type="date" id="date"></label><label>Notes · no card details<input maxlength="240" id="notes" autocomplete="off"></label>' : ''}
-  ${record || fin || bank || correction ? `<label>${bank ? 'Manual bank deposit reference · enter actual net amount above' : 'Transaction reference or check number'}<input id="ref" maxlength="60" autocomplete="off"></label>` : ''}
-  <button class="ht-pay" id="go">${send ? 'Review & send' : action === 'process' ? 'Continue to Authorize.Net' : bank ? 'Confirm manual match' : 'Review & record'}</button>`;
-        if (a.reviewPrior) {
+ ${record || fin || correction || bank || attest ? `<label>${attest ? 'Payment date (leave blank if unknown)' : 'Actual date'}<input type="date" id="date"></label><label>Notes · no card details<input maxlength="240" id="notes" autocomplete="off" value="${attest ? 'Owner confirmed previously processed card payment; no new charge.' : ''}"></label>` : ''}
+  ${record || fin || bank || correction || attest ? `<label>${attest ? 'Transaction reference (optional)' : bank ? 'Manual bank deposit reference · enter actual net amount above' : 'Transaction reference or check number'}<input id="ref" maxlength="60" autocomplete="off"></label>` : ''}
+  <button class="ht-pay" id="go">${send ? 'Review & send' : action === 'process' ? 'Continue to Authorize.Net' : bank ? 'Confirm manual match' : attest ? 'Confirm already paid · no charge' : 'Review & record'}</button>`;
+        if (a.reviewPrior && !attest) {
           section.querySelectorAll('input,select,#go').forEach((x) => (x.disabled = true));
           amount.disabled = true;
           g('#go').textContent = 'Read-only verification';
@@ -217,6 +222,10 @@ dialog.ht-ledger{margin:auto;width:min(650px,96vw);max-height:94dvh;box-sizing:b
             fees: Math.round(Number(g('#fees')?.value || 0) * 100),
             channel: g('#channel')?.value,
           };
+          if (attest && !g('#attestConfirm')?.checked) {
+            status.textContent = 'Check the confirmation box to record the payment. No charge will be made.';
+            return;
+          }
           if (action !== 'receipt' && (!amount.checkValidity() || !b.amount)) {
             status.textContent = 'Enter a positive amount in dollars.';
             return;
