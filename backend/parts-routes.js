@@ -36,7 +36,7 @@ router.get('/parts',auth,async(req,res)=>{
 router.get('/parts/knowledge',auth,async(req,res)=>{
   const term=clean(req.query.q)||'';
   if(!term)return res.status(400).json({error:'Enter a part number or search description.'});
-  const pattern='%'+term.replace(/[\\%_]/g,'\\router.post('/parts/import',auth,manager,async(req,res)=>{')+'%';
+  const pattern='%'+term+'%';
   const found=await q(`SELECT p.*,
     CASE WHEN lower(coalesce(p.manufacturer_part_number,''))=lower($1)
        OR lower(coalesce(p.supplier_part_number,''))=lower($1)
@@ -45,10 +45,10 @@ router.get('/parts/knowledge',auth,async(req,res)=>{
     WHERE p.active=true AND (
       lower(coalesce(p.manufacturer_part_number,''))=lower($1)
       OR lower(coalesce(p.supplier_part_number,''))=lower($1)
-      OR p.manufacturer_part_number ILIKE $2 ESCAPE '\\\\'
-      OR p.supplier_part_number ILIKE $2 ESCAPE '\\\\'
-      OR p.description ILIKE $2 ESCAPE '\\\\'
-      OR p.brand ILIKE $2 ESCAPE '\\\\'
+      OR p.manufacturer_part_number ILIKE $2
+      OR p.supplier_part_number ILIKE $2
+      OR p.description ILIKE $2
+      OR p.brand ILIKE $2
     )
     ORDER BY CASE WHEN lower(coalesce(p.manufacturer_part_number,''))=lower($1)
       OR lower(coalesce(p.supplier_part_number,''))=lower($1) THEN 0 ELSE 1 END,p.description
