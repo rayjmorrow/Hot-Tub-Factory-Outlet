@@ -490,3 +490,146 @@ const refreshReceivablesBtn=$('#refreshReceivables');if(refreshReceivablesBtn)re
 const refreshServiceInboxBtn=$('#refreshServiceInbox');if(refreshServiceInboxBtn)refreshServiceInboxBtn.onclick=()=>refreshServiceInbox(true);
 setInterval(()=>{if(token&&$('#app')&&!$('#app').hidden)refreshServiceInbox(false).catch(()=>{})},15000);
 boot();
+
+let vincentServiceGuide=false,vincentServiceVoice=false,vincentServiceCustomerId='';
+const vincentServicePrompts={
+  0:'STEP 1 · Find and select the customer who needs service.',
+  1:'STEP 2 · Card authorization. Choose text or email, then tap Create & Send Card Authorization Link. The customer must complete the secure form before a service call can be scheduled.',
+  2:'STEP 3 · Record the customer’s description of the problem in Customer Complaint. Type it while you speak with them, or use the optional dictation button.',
+  3:'STEP 4 · Choose a service date and time, assign the technician, and confirm equipment, priority, and warranty. Vincent will recheck authorization before saving.',
+  4:'Waiting for authorization. You can finish entering the complaint and appointment details, but the CRM will not schedule the service call until the customer completes the card form or a manager approves cash/check.'
+};
+function vincentServiceSay(text){
+  if(!vincentServiceVoice||!('speechSynthesis' in window))return;
+  window.speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text);u.lang='en-US';u.rate=.96;window.speechSynthesis.speak(u);
+}
+function vincentServiceStage(n,text){
+  const panel=$('#vincentServiceGuide');if(!panel)return;
+  panel.dataset.stage=String(n);
+  const labels=['Find customer','Card authorization','Problem description','Schedule service','Authorization pending'];
+  $('#vincentServiceGuideStep').textContent=n===4?'WAITING · '+labels[n]:'STEP '+(n+1)+' OF 4 · '+labels[n];
+  $('#vincentServiceGuideStatus').textContent=text||vincentServicePrompts[n];
+  const next=$('#vincentServiceGuideNext');
+  next.hidden=n===0||n===4;
+  next.textContent=n===1?'NEXT · ENTER PROBLEM':n===2?'NEXT · SCHEDULE':n===3?'CHECK AUTHORIZATION':'NEXT';
+  vincentServiceSay($('#vincentServiceGuideStatus').textContent);
+}
+async function vincentCheckServicePayment(){
+  if(!vincentServiceCustomerId)throw Error('Select the customer first.');
+  const result=await api('/customers/'+vincentServiceCustomerId+'/payment-method');
+  return String(result.payment?.status||'needed');
+}
+async function vincentCustomerPicked(customer){
+  if(!vincentServiceGuide||!customer)return;
+  vincentServiceCustomerId=String(customer.id);
+  try{
+    const state=await vincentCheckServicePayment();
+    if(state==='card_on_file')vincentServiceStage(1,'A card is already on file, so no form is needed. Continue to the customer’s problem description.');
+    else if(state==='cash_check_approved')vincentServiceStage(1,'Cash/check has manager approval, so no card form is needed. Continue to the customer’s problem description.');
+    else vincentServiceStage(1);
+  }catch(e){vincentServiceStage(1,'Customer selected. Payment status could not be checked. Choose text or email and send the form, then check authorization before scheduling.')}
+}
+function startVincentServiceCall(){
+  vincentServiceGuide=true;vincentServiceVoice=false;vincentServiceCustomerId='';
+  openWorkDialog('','','service').then(()=>{
+    let panel=$('#vincentServiceGuide');
+    if(!panel){
+      panel=document.createElement('section');panel.id='vincentServiceGuide';panel.className='vincent-service-guide';
+      panel.innerHTML='<div class="row between wrap"><b id="vincentServiceGuideStep"></b><div class="row wrap"><button type="button" class="secondary" id="vincentServiceVoice">Optional voice prompts: off</button><button type="button" class="secondary" id="vincentServiceRepeat">Repeat</button></div></div><p id="vincentServiceGuideStatus"></p><div class="row wrap"><button type="button" class="secondary" id="vincentServiceCheckAuth">Check authorization</button><button type="button" class="secondary" id="vincentServiceGuideNext" hidden>Next</button></div><p class="muted">The customer’s card details stay with the secure payment provider. Vincent never asks Rick to take or enter card numbers.</p>';
+      $('#workDialogTitle').after(panel);
+      $('#vincentServiceVoice').onclick=()=>{
+        if(!('speechSynthesis' in window)){alert('Spoken prompts are not supported in this browser. The on-screen guide remains available.');return}
+        vincentServiceVoice=!vincentServiceVoice;
+        $('#vincentServiceVoice').textContent=vincentServiceVoice?'Optional voice prompts: on':'Optional voice prompts: off';
+        if(vincentServiceVoice)vincentServiceSay($('#vincentServiceGuideStatus').textContent);
+        else window.speechSynthesis.cancel();
+      };
+      $('#vincentServiceRepeat').onclick=()=>vincentServiceSay($('#vincentServiceGuideStatus').textContent);
+      $('#vincentServiceCheckAuth').onclick=async()=>{
+        try{
+          const state=await vincentCheckServicePayment();
+          if(state==='card_on_file')vincentServiceStage(2,'Card authorization is complete. Now enter the customer’s problem description.');
+          else if(state==='cash_check_approved')vincentServiceStage(2,'Cash/check has manager approval. Now enter the customer’s problem description.');
+          else vincentServiceStage(4);
+        }catch(e){vincentServiceStage(4,'Could not check authorization: '+e.message)}
+      };
+      $('#vincentServiceGuideNext').onclick=async()=>{
+        const stage=Number(panel.dataset.stage||0);
+        if(stage===1){vincentServiceStage(2);$('#workDescription').focus()}
+        else if(stage===2){vincentServiceStage(3);$('#workForm [name="scheduled_start"]').focus()}
+        else if(stage===3){
+          try{const state=await vincentCheckServicePayment();if(state==='card_on_file'||state==='cash_check_approved')vincentServiceStage(3,'Authorization is secured. Confirm the appointment details, then tap Create Service Work Order.');else vincentServiceStage(4)}
+          catch(e){vincentServiceStage(4,'Could not check authorization: '+e.message)}
+        }else if(stage===4)$('#vincentServiceCheckAuth').click();
+      };
+    }
+    panel.hidden=false;
+    $('#workForm [name="job_type"]').value='service';
+    $('#workDescriptionLabel').textContent='Customer complaint';
+    $('#workDescription').placeholder='Type the customer’s description of the problem…';
+    vincentServiceStage(0);$('#workCustomerSearch').focus();
+  }).catch(e=>alert('Vincent could not open the service call: '+e.message));
+}
+function dictateVincentComplaint(){
+  const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!Recognition){alert('Browser dictation is unavailable. Tap the microphone on the iPad keyboard to dictate.');return}
+  if(!sessionStorage.getItem('vincentServiceDictationNotice')){
+    if(!confirm('Browser voice dictation may process audio outside HTFO. Continue?'))return;
+    sessionStorage.setItem('vincentServiceDictationNotice','1');
+  }
+  const target=$('#workDescription'),button=$('#vincentDictateComplaint'),rec=new Recognition();
+  rec.lang='en-US';rec.interimResults=false;rec.maxAlternatives=1;button.disabled=true;button.textContent='Listening…';
+  rec.onresult=e=>{const heard=e.results?.[0]?.[0]?.transcript?.trim()||'';if(heard)target.value=target.value.trim()?target.value.trim()+' '+heard:heard;target.dispatchEvent(new Event('input',{bubbles:true}))};
+  rec.onerror=e=>{if(e.error!=='no-speech'&&e.error!=='aborted')alert('Dictation could not start: '+e.error+'. Use the keyboard microphone instead.')};
+  rec.onend=()=>{button.disabled=false;button.textContent='🎙 Dictate customer problem'};
+  try{rec.start()}catch{button.disabled=false;button.textContent='🎙 Dictate customer problem';alert('Dictation could not start. Use the keyboard microphone.')}
+}
+(function initVincentServiceCall(){
+  if($('#vincentServiceCallBtn'))$('#vincentServiceCallBtn').onclick=startVincentServiceCall;
+  if($('#vincentDictateComplaint'))$('#vincentDictateComplaint').onclick=dictateVincentComplaint;
+  const originalSelect=selectWorkCustomer;
+  selectWorkCustomer=function(customer){originalSelect(customer);vincentCustomerPicked(customer)};
+  const channel=$('#workCardAuthDeliveryChannel');
+  if(channel)channel.addEventListener('change',()=>{if(vincentServiceGuide)vincentServiceSay(channel.value==='sms'?'Text selected. Tap Create and Send Card Authorization Link to send the secure form by text.':'Email selected. Tap Create and Send Card Authorization Link to send the secure form by email.')});
+  const sender=$('#workSendCardAuth');
+  if(sender&&sender.onclick){
+    const send=sender.onclick;
+    sender.onclick=async function(event){
+      await send.call(this,event);
+      if(!vincentServiceGuide)return;
+      const result=$('#workPaymentLinkBox')?.textContent||'';
+      if(/submitted successfully|accepted by provider/i.test(result))vincentServiceStage(2,'The authorization form was submitted by '+($('#workCardAuthDeliveryChannel').value==='sms'?'text':'email')+'. While the customer completes it, enter the problem and requested appointment details. Scheduling remains blocked until authorization is complete.');
+      else vincentServiceStage(1,'The system has not confirmed that the authorization form was sent. Review the status above.');
+    };
+  }
+  const save=$('#saveWork');
+  if(save&&save.onclick){
+    const originalSave=save.onclick;
+    save.onclick=async function(event){
+      if(vincentServiceGuide){
+        try{
+          const state=await vincentCheckServicePayment();
+          if(state!=='card_on_file'&&state!=='cash_check_approved'){
+            event.preventDefault();vincentServiceStage(4);
+            alert('Service call not scheduled. The customer must complete card authorization, or a manager must approve cash/check.');return;
+          }
+        }catch{
+          event.preventDefault();vincentServiceStage(4,'Authorization could not be verified. Nothing was scheduled. Check payment status and try again.');
+          alert('Service call not scheduled because authorization could not be verified.');return;
+        }
+      }
+      await originalSave.call(this,event);
+      const status=$('#workSaveStatus')?.textContent||'';
+      if(vincentServiceGuide&&/scheduled successfully/i.test(status)){
+        vincentServiceSay('Service call scheduled. '+status.replace(/·/g,'. '));
+        vincentServiceGuide=false;
+      }
+    };
+  }
+  $('#workDialog')?.addEventListener('close',()=>{
+    vincentServiceGuide=false;vincentServiceCustomerId='';
+    if('speechSynthesis' in window)window.speechSynthesis.cancel();
+    if($('#vincentServiceGuide'))$('#vincentServiceGuide').hidden=true;
+  });
+})();
