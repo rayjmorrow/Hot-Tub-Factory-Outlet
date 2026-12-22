@@ -60,7 +60,7 @@ export function salesPayments({
     if (scope.startsWith('o')) {
       const o = (
         await run(
-          `SELECT o.*,c.first_name,c.last_name,c.phone,c.email,l.original_agreement_ref,pr.delivered,pr.verify_prior,pr.financing_review,pr.original_lender
+          `SELECT o.*,c.first_name,c.last_name,c.phone,c.email,l.original_agreement_ref,pr.delivered,(coalesce(pr.verify_prior,false) AND NOT EXISTS(SELECT FROM sales_payment_events x WHERE x.order_id=o.id AND x.kind='received' AND x.details->>'source'='manager_attested_legacy_card_payment')) AS verify_prior,pr.financing_review,pr.original_lender
    FROM service_customer_orders o JOIN service_customers c ON c.id=o.customer_id
    LEFT JOIN service_legacy_sale_imports l ON l.order_id=o.id LEFT JOIN sales_paper_review pr ON pr.order_id=o.id
    WHERE o.id=$1 AND c.active AND c.archived_at IS NULL` + (lock ? ' FOR UPDATE OF o' : ''),
@@ -563,7 +563,6 @@ export function salesPayments({
             "UPDATE service_customer_orders SET amount_paid=amount_paid+$2,status=CASE WHEN amount_paid+$2=total_amount AND status NOT IN ('shipped','delivered') THEN 'paid' ELSE status END,updated_at=now() WHERE id=$1",
             [a.order_id, amount / 100],
           );
-          await run('UPDATE sales_paper_review SET verify_prior=false WHERE order_id=$1', [a.order_id]);
           await run("UPDATE crm_store_payment_links SET status='replaced' WHERE order_id=$1 AND status='pending'", [a.order_id]);
           return { message: 'Payment recorded as received • Receipt #' + e.id + '. No card charge was made.' };
         }
