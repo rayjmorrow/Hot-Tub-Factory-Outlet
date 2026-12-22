@@ -4,6 +4,8 @@ import {ensure as ensureServiceMessages} from './service-messaging-routes.js';
 import {ensureSmsTable} from './crm-routes.js';
 import 'dotenv/config';
 import express from 'express';
+import {runServiceAuthorizationHoldAutomation} from './service-payment-followups.js';
+import vegaAuth from './vega-auth.js';
 import cors from 'cors';
 import jwt from 'jsonwebtoken';
 import path from 'path';
@@ -108,6 +110,7 @@ app.get('/ready',async(req,res)=>{try{await q('SELECT 1');res.json({ok:true,data
 
 // Cashier permissions belong to the employee, never the physical workstation.
 // Existing service and sales endpoints predate this role and must not be exposed to it.
+app.use(vegaAuth);
 app.use('/api/service',async(req,res,next)=>{
  const bearer=String(req.get('authorization')||'').match(/^Bearer\s+(.+)$/i);
  if(!bearer)return next();
@@ -240,6 +243,8 @@ try{
     refreshCampaignDelivery();
     syncGmailReplies(Number(process.env.GMAIL_SYNC_DAYS||30),150).then(r=>console.log('Initial Gmail reply sync:',r)).catch(e=>console.error('Initial Gmail reply sync error:',e));
   });
+  runServiceAuthorizationHoldAutomation().catch(e=>console.error('Service authorization hold error:',e));
+  setInterval(()=>runServiceAuthorizationHoldAutomation().catch(e=>console.error('Service authorization hold error:',e)),60*1000).unref();
   setInterval(()=>runFulfillmentAutomation().catch(e=>console.error('Fulfillment automation error:',e)),60*60*1000).unref();
   setInterval(refreshCampaignDelivery,10*60*1000).unref();
   setInterval(()=>runEmailCampaigns().catch(e=>console.error('Gmail campaign worker error:',e)),5000).unref();
