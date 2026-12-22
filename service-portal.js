@@ -491,7 +491,7 @@ const refreshServiceInboxBtn=$('#refreshServiceInbox');if(refreshServiceInboxBtn
 setInterval(()=>{if(token&&$('#app')&&!$('#app').hidden)refreshServiceInbox(false).catch(()=>{})},15000);
 boot();
 
-let vincentServiceGuide=false,vincentServiceVoice=false,vincentServiceCustomerId='';
+let vincentServiceGuide=false,vincentServiceVoice=false,vincentServiceCompleted=false,vincentServiceCustomerId='';
 const vincentServicePrompts={
   0:'STEP 1 · Find and select the customer who needs service.',
   1:'STEP 2 · Card authorization. Choose text or email, then tap Create & Send Card Authorization Link. The customer must complete the secure form before a service call can be scheduled.',
@@ -622,6 +622,7 @@ function dictateVincentComplaint(){
       await originalSave.call(this,event);
       const status=$('#workSaveStatus')?.textContent||'';
       if(vincentServiceGuide&&/scheduled successfully/i.test(status)){
+        vincentServiceCompleted=true;
         vincentServiceSay('Service call scheduled. '+status.replace(/·/g,'. '));
         vincentServiceGuide=false;
       }
@@ -629,7 +630,8 @@ function dictateVincentComplaint(){
   }
   $('#workDialog')?.addEventListener('close',()=>{
     vincentServiceGuide=false;vincentServiceCustomerId='';
-    if('speechSynthesis' in window)window.speechSynthesis.cancel();
+    if('speechSynthesis' in window&&!vincentServiceCompleted)window.speechSynthesis.cancel();
+    vincentServiceCompleted=false;
     if($('#vincentServiceGuide'))$('#vincentServiceGuide').hidden=true;
   });
 })();
