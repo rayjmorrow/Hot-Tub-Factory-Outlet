@@ -4,6 +4,7 @@ import { SERVICE_RULES } from './service-business-rules.js';
 export async function initServiceScheduling(){
   await q(`
     ALTER TABLE service_work_orders ADD COLUMN IF NOT EXISTS job_type TEXT NOT NULL DEFAULT 'service';
+    ALTER TABLE service_work_orders ADD COLUMN IF NOT EXISTS payment_authorization_due_at TIMESTAMPTZ;
     ALTER TABLE service_work_orders ADD COLUMN IF NOT EXISTS assigned_team TEXT;
     ALTER TABLE service_work_orders ADD COLUMN IF NOT EXISTS appointment_minutes INT NOT NULL DEFAULT ${Number(SERVICE_RULES.defaultAppointmentMinutes)};
     ALTER TABLE service_work_orders ADD COLUMN IF NOT EXISTS customer_order_id BIGINT REFERENCES service_customer_orders(id) ON DELETE SET NULL;
