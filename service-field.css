@@ -8,3 +8,9 @@
 .calendar-job.cal-ray{border-left:5px solid #0b4f9c;background:#eaf2fb}
 .calendar-job.cal-dave{border-left:5px solid #e67e22;background:#fff3e6}
 .calendar-job.cal-unassigned{border-left:5px solid #8a8f98;background:#f2f3f5}
+
+.secondary{background:#e9eef5;color:#17202a}
+.delivery-voice-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#eaf3fb;border:1px solid #bfd5e8;border-radius:10px;padding:10px}
+.delivery-voice-controls .muted{font-size:13px}
+.delivery-dictate{margin:0 0 8px;min-height:42px}
+@media(max-width:560px){.delivery-voice-controls button{flex:1 1 45%}.delivery-voice-controls .muted{flex-basis:100%}}
