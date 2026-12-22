@@ -1,5 +1,5 @@
 const API=(localStorage.getItem('htfoServiceApi')||'').replace(/\/$/,'')+'/api/service';
-let token=sessionStorage.getItem('htfoServiceToken')||'',user=null,currentJob=null,currentInvoice=null,deliveryVoiceEnabled=false,fieldMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1),lastCalendarRows=[];
+let token=sessionStorage.getItem('htfoServiceToken')||'',user=null,currentJob=null,currentInvoice=null,deliveryVoiceEnabled=false,vincentFieldEditing=false,fieldMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1),lastCalendarRows=[];
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],money=n=>Number(n||0).toLocaleString('en-US',{style:'currency',currency:'USD'}),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path,opts={}){const r=await fetch(API+path,{...opts,headers:{'Content-Type':'application/json',...(opts.headers||{}),...(token?{Authorization:`Bearer ${token}`}:{})}}),j=await r.json().catch(()=>({}));if(!r.ok){if(r.status===401)logout();throw new Error(j.error||`Request failed (${r.status})`)}return j}
 function logout(){token='';user=null;sessionStorage.removeItem('htfoServiceToken');$('#app').hidden=true;$('#login').hidden=false}
@@ -235,6 +235,7 @@ function renderDeliveryWizard(x){
     step=Math.max(1,Math.min(10,n));
     window.vincentDeliveryCurrent={step,prompt:deliveryVoicePrompts[step]||'',read:()=>{if(!('speechSynthesis' in window)){alert('Spoken guidance is not supported in this browser.');return}deliveryVoiceEnabled=true;const toggle=$('#deliveryVoiceToggle');if(toggle)toggle.textContent='VOICE GUIDE ON · STOP';speakDeliveryStep(step)}};
     const cornerMessage=$('#vincentFieldMessage');if(cornerMessage)cornerMessage.textContent='Step '+step+' of 10. '+(deliveryVoicePrompts[step]||'Follow the instruction shown on screen.');
+    syncVincentFieldCorner();
     steps.forEach(el=>el.classList.toggle('active',Number(el.dataset.dstep)===step));
     $('#deliveryStepLabel').textContent='STEP '+step+' OF 10';
     $('#deliveryStepBar').style.width=(step*10)+'%';
@@ -382,12 +383,20 @@ if($('#fieldPartSearch'))$('#fieldPartSearch').oninput=()=>{clearTimeout(fieldPa
 
 boot();
 
+function syncVincentFieldCorner(){
+  const root=$('#vincentCornerToggle')?.closest('.vincent-field-corner');
+  if(!root)return;
+  const step=window.vincentDeliveryCurrent?.step;
+  root.hidden=Boolean($('#app')?.hidden)||vincentFieldEditing||Boolean(step&&step>=9);
+}
 function mountVincentCorner(){
   if($('#vincentCornerToggle'))return;
   const root=document.createElement('aside');root.className='vincent-field-corner';root.hidden=Boolean($('#app')?.hidden);
   root.innerHTML='<section class="vincent-field-panel" id="vincentFieldPanel" hidden aria-label="Vincent field help"><div class="row between"><b>Vincent · Field guide</b><button type="button" class="secondary" id="vincentFieldClose" aria-label="Close Vincent help">×</button></div><p id="vincentFieldMessage">Open your delivery and I can help with the current step.</p><button type="button" class="primary" id="vincentFieldRead" hidden>Start spoken guidance</button><p class="muted">You can leave this helper closed and reopen it whenever you want guidance.</p></section><button type="button" class="vincent-field-toggle" id="vincentCornerToggle" aria-expanded="false" aria-controls="vincentFieldPanel"><span class="vincent-field-v" aria-hidden="true">V</span><span>Vincent</span></button>';
   document.body.append(root);
   const panel=$('#vincentFieldPanel'),toggle=$('#vincentCornerToggle');
+  document.addEventListener('focusin',event=>{if(event.target?.matches?.('input,textarea,select,[contenteditable="true"]')){vincentFieldEditing=true;syncVincentFieldCorner()}});
+  document.addEventListener('focusout',()=>setTimeout(()=>{vincentFieldEditing=Boolean(document.activeElement?.matches?.('input,textarea,select,[contenteditable="true"]'));syncVincentFieldCorner()},200));
   function refresh(){
     const current=window.vincentDeliveryCurrent;
     $('#vincentFieldMessage').textContent=current?('Step '+current.step+' of 10. '+current.prompt):'Open an assigned delivery to see its current instruction here. The delivery guide keeps the required photos and customer signature in order.';
@@ -404,3 +413,5 @@ function vincentFieldAppReady(){
   logout=function(...args){oldLogout(...args);const root=$('#vincentCornerToggle')?.closest('.vincent-field-corner');if(root)root.hidden=true;window.vincentDeliveryCurrent=null};
 }
 vincentFieldAppReady();
+const vincentOriginalShowFieldView=showFieldView;
+showFieldView=function(id){window.vincentDeliveryCurrent=null;const result=vincentOriginalShowFieldView(id);syncVincentFieldCorner();return result};
