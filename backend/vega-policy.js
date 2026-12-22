@@ -20,3 +20,8 @@ export function matchesSecret(received,expected){
 export function allowedRead(path){
   return READ_ROUTES.some(pattern=>pattern.test(path));
 }
+
+export function allowedAction(method,path,confirmation){
+  return process.env.VEGA_ALLOW_CONTACT_CREATE==='true' && method==='POST' &&
+    path==='/api/service/crm/v1/leads' && confirmation==='contact-create';
+}
