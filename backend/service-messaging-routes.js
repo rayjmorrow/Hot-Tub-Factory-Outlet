@@ -171,7 +171,7 @@ router.get('/service-messaging/attention',auth,async(req,res)=>{try{
   const role=String(req.user?.role||'').toLowerCase(),name=String(req.user?.name||req.user?.username||'');
   if(!['admin','owner','manager','service_manager'].includes(role)&&!/^rick(?:$|\b)/i.test(name))return res.status(403).json({error:'Rick or service manager access required'});
   await ensure();await ensureServiceCustomerEmails();
-  const [requests,texts,emails,unscheduled,parts]=await Promise.all([
+  const [requests,texts,emails,unscheduled,parts,interactionFollowups]=await Promise.all([
     q(\`SELECT r.id,r.customer_id,concat_ws(' ',c.first_name,c.last_name) customer_name,c.phone,c.email,
       r.complaint,r.status,r.created_at,r.updated_at,r.manager_note,r.work_order_id,w.work_order_number,w.status work_order_status,w.scheduled_start,
       NULLIF(GREATEST(COALESCE((SELECT MAX(m.created_at) FROM service_customer_messages m WHERE m.customer_id=c.id AND m.direction='outbound' AND m.created_at>=r.created_at),'-infinity'::timestamptz),
@@ -216,9 +216,11 @@ router.get('/service-messaging/attention',auth,async(req,res)=>{try{
       FROM service_part_requests pr JOIN service_parts p ON p.id=pr.part_id
       JOIN service_work_orders w ON w.id=pr.work_order_id JOIN service_customers c ON c.id=w.customer_id
       WHERE lower(pr.status) IN ('requested','approved') ORDER BY pr.created_at ASC LIMIT 150\`)
-  ]);
+,q(\`SELECT id,customer_id,first_name,phone,note,follow_up_recommendation,follow_up_due_at,created_by,created_at
+      FROM service_interaction_notes WHERE follow_up_due_at IS NOT NULL AND follow_up_completed_at IS NULL
+      ORDER BY follow_up_due_at ASC LIMIT 150\`)  ]);
   const contactDue=requests.rows.map(x=>({...x,needs_contact:!x.last_staff_contact_at}));
-  res.set('Cache-Control','no-store').json({as_of:new Date().toISOString(),service_requests:contactDue,unanswered_texts:texts.rows,unanswered_emails:emails.rows,unscheduled_work_orders:unscheduled.rows,parts_needing_order:parts.rows});
+  res.set('Cache-Control','no-store').json({as_of:new Date().toISOString(),service_requests:contactDue,unanswered_texts:texts.rows,unanswered_emails:emails.rows,unscheduled_work_orders:unscheduled.rows,parts_needing_order:parts.rows,interaction_followups:interactionFollowups.rows});
 }catch(e){res.status(500).json({error:e.message})}});
 
 
@@ -249,6 +251,16 @@ router.post('/service-messaging/interaction-notes',auth,async(req,res)=>{try{
     [customerId,customer?.first_name||firstName,customer?.phone||phone||null,note,follow||null,b.follow_up_due_at||null,req.user?.name||req.user?.username||'HTFO Staff',String(req.get('x-vega-request-id')||'')||null])).rows[0];
   res.status(201).json(saved);
 }catch(e){res.status(500).json({error:'Unable to save the interaction note'})}});
+
+
+router.post('/service-messaging/interaction-notes/:id/complete',auth,async(req,res)=>{try{
+  const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'Invalid note ID'});
+  const row=(await q(\`UPDATE service_interaction_notes SET follow_up_completed_at=NOW()
+    WHERE id=$1 AND follow_up_due_at IS NOT NULL AND follow_up_completed_at IS NULL
+    RETURNING id,follow_up_completed_at\`,[id])).rows[0];
+  if(!row)return res.status(404).json({error:'Open follow-up note not found'});
+  res.json(row);
+}catch(e){res.status(500).json({error:'Unable to update interaction follow-up'})}});
 
 router.get('/service-messaging/inbox',auth,async(req,res)=>{try{
   await ensure();
