@@ -555,7 +555,7 @@ export function salesPayments({
           if (!manager(user) || !a.order_id || !a.customer.verify_prior || a.open || held(a) || !valid(amount) || amount !== a.balance || !safe(b.notes, 240) || !String(b.notes || '').trim() || b.confirmed !== true)
             fail('Manager confirmation must cover the full remaining legacy balance and include a note.');
           const paymentDate = date || today();
-          if (!/^\\d{4}-\\d\\d-\\d\\d$/.test(paymentDate) || paymentDate > today() || !Number.isFinite(Date.parse(paymentDate)) || new Date(paymentDate).toISOString().slice(0, 10) !== paymentDate)
+          if (!/^\d{4}-\d\d-\d\d$/.test(paymentDate) || paymentDate > today() || !Number.isFinite(Date.parse(paymentDate)) || new Date(paymentDate).toISOString().slice(0, 10) !== paymentDate)
             fail('Check the payment date.');
           const reference = safe(b.reference || '');
           const e = await log(run, a, actor, {
