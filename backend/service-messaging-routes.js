@@ -34,6 +34,22 @@ export async function ensure(){
   await q('ALTER TABLE service_customer_messages ADD COLUMN IF NOT EXISTS sent_by TEXT');
   await q('CREATE INDEX IF NOT EXISTS idx_service_customer_messages_customer ON service_customer_messages(customer_id,created_at)');
   await q("CREATE INDEX IF NOT EXISTS idx_service_customer_messages_unread ON service_customer_messages(customer_id,created_at) WHERE direction='inbound' AND read_at IS NULL");
+
+  await q(\`CREATE TABLE IF NOT EXISTS service_interaction_notes(
+    id BIGSERIAL PRIMARY KEY,
+    customer_id BIGINT REFERENCES service_customers(id) ON DELETE SET NULL,
+    first_name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    note TEXT NOT NULL,
+    follow_up_recommendation TEXT,
+    follow_up_due_at TIMESTAMPTZ,
+    follow_up_completed_at TIMESTAMPTZ,
+    created_by TEXT NOT NULL,
+    vega_request_id TEXT UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )\`);
+  await q('CREATE INDEX IF NOT EXISTS idx_service_interaction_notes_customer ON service_interaction_notes(customer_id,created_at DESC)');
+  await q('CREATE INDEX IF NOT EXISTS idx_service_interaction_notes_phone ON service_interaction_notes(phone,created_at DESC)');
   await q(`CREATE TABLE IF NOT EXISTS service_message_alert_settings(
     id INT PRIMARY KEY DEFAULT 1 CHECK(id=1),
     enabled BOOLEAN NOT NULL DEFAULT FALSE,
@@ -204,6 +220,35 @@ router.get('/service-messaging/attention',auth,async(req,res)=>{try{
   const contactDue=requests.rows.map(x=>({...x,needs_contact:!x.last_staff_contact_at}));
   res.set('Cache-Control','no-store').json({as_of:new Date().toISOString(),service_requests:contactDue,unanswered_texts:texts.rows,unanswered_emails:emails.rows,unscheduled_work_orders:unscheduled.rows,parts_needing_order:parts.rows});
 }catch(e){res.status(500).json({error:e.message})}});
+
+
+router.get('/service-messaging/interaction-notes',auth,async(req,res)=>{try{
+  const term=clean(req.query.q)||'',customerId=clean(req.query.customer_id)||'';
+  const rows=(await q(\`SELECT id,customer_id,first_name,phone,note,follow_up_recommendation,follow_up_due_at,follow_up_completed_at,created_by,created_at
+    FROM service_interaction_notes
+    WHERE ($1='' OR customer_id=$2::bigint OR phone ILIKE $3 OR lower(first_name) LIKE lower($4))
+    ORDER BY created_at DESC LIMIT 100\`,[term,customerId||null,'%'+term+'%','%'+term+'%'])).rows;
+  res.set('Cache-Control','no-store').json(rows);
+}catch(e){res.status(500).json({error:'Unable to read customer interaction notes'})}});
+router.post('/service-messaging/interaction-notes',auth,async(req,res)=>{try{
+  const b=req.body||{},customerId=b.customer_id==null||b.customer_id===''?null:Number(b.customer_id);
+  const firstName=clean(b.first_name)||'',phone=clean(b.phone)||'',note=clean(b.note)||'',follow=clean(b.follow_up_recommendation)||'';
+  if(customerId!==null&&(!Number.isSafeInteger(customerId)||customerId<1))return res.status(400).json({error:'Invalid customer selection'});
+  if(note.length<3||note.length>12000)return res.status(400).json({error:'Conversation note must be between 3 and 12,000 characters'});
+  if(follow.length>1000)return res.status(400).json({error:'Follow-up recommendation is too long'});
+  if(!customerId&&(!firstName||phone.replace(/\D/g,'').length<7))return res.status(400).json({error:'For an unfiled contact, enter first name and a valid phone number'});
+  let customer=null;
+  if(customerId){
+    customer=(await q('SELECT id,first_name,last_name,phone FROM service_customers WHERE id=$1 AND active=true',[customerId])).rows[0];
+    if(!customer)return res.status(404).json({error:'Customer not found or inactive'});
+  }
+  const saved=(await q(\`INSERT INTO service_interaction_notes(customer_id,first_name,phone,note,follow_up_recommendation,follow_up_due_at,created_by,vega_request_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+    ON CONFLICT(vega_request_id) DO UPDATE SET vega_request_id=EXCLUDED.vega_request_id
+    RETURNING id,customer_id,first_name,phone,note,follow_up_recommendation,follow_up_due_at,follow_up_completed_at,created_by,created_at\`,
+    [customerId,customer?.first_name||firstName,customer?.phone||phone,note,follow||null,b.follow_up_due_at||null,req.user?.name||req.user?.username||'HTFO Staff',String(req.get('x-vega-request-id')||'')||null])).rows[0];
+  res.status(201).json(saved);
+}catch(e){res.status(500).json({error:'Unable to save the interaction note'})}});
 
 router.get('/service-messaging/inbox',auth,async(req,res)=>{try{
   await ensure();
