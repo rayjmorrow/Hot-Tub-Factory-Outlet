@@ -3,6 +3,7 @@ import {timingSafeEqual} from 'node:crypto';
 const READ_ROUTES = [
   /^\/api\/service\/(?:me|business-rules|dashboard(?:\/receivables)?)$/,
   /^\/api\/service\/customers(?:\/archived\/list|\/\d+)?$/,
+  /^\/api\/service\/parts\/knowledge$/,
   /^\/api\/service\/work-orders(?:\/\d+\/detail)?$/,
   /^\/api\/service\/crm\/v1\/(?:me|dashboard|staff|today|payment-request-status)$/,
   /^\/api\/service\/crm\/v1\/leads(?:\/[^/]+)?$/,
