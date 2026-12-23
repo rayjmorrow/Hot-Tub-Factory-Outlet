@@ -123,22 +123,32 @@ function renderDeliveryWizard(x){
   const initialOwedSummary=owedSummary(savedItemStatuses);
   const existingExceptionNotes=String(w.delivery_exception_notes||'').trim();
   const exceptionNotes=initialOwedSummary&&existingExceptionNotes.includes(initialOwedSummary)?existingExceptionNotes:[existingExceptionNotes,initialOwedSummary].filter(Boolean).join(' · ');
-  const startStep=deliveryReadyStep(w);
+  const startStep=1;
   $('#jobDetail').innerHTML=`
   <div class="delivery-wizard">
     <div class="delivery-topline"><button type="button" class="ghost dark" id="loopBack">← BACK TO DELIVERY LOOP</button><span class="pill">${esc(w.status)}</span></div>
-    <div class="wizard-progress"><b id="deliveryStepLabel">STEP ${startStep} OF 10</b><div class="wizard-track"><div id="deliveryStepBar"></div></div></div>
-
+    <div class="wizard-progress"><b id="deliveryStepLabel">STEP ${startStep} OF 11</b><div class="wizard-track"><div id="deliveryStepBar"></div></div></div>
     <section class="delivery-step" data-dstep="1">
-      <div class="panel wizard-card"><div class="step-kicker">STEP 1 · GET THERE</div><h1>TODAY'S DELIVERY</h1>
+      <div class="panel wizard-card"><div class="step-kicker">STEP 1 · BEFORE YOU LEAVE</div><h1>Review the site and loadout</h1>
+      <p>Check the office notes before the truck leaves. If an obstacle is listed, make sure the right gear is loaded. If notes are blank or unclear, call Rick before leaving.</p>
+      <div class="panel" id="deliveryPreflightNotes" style="margin:.7rem 0;padding:.8rem">
+        <p><b>Delivery notes:</b> ${esc(w.complaint||'None recorded.')}</p>
+        <p><b>Site access and loadout notes:</b> ${esc(w.internal_notes||'No special site or gear notes recorded. Confirm with the office if you are unsure.')}</p>
+      </div>
+      <label class="confirm-tile"><input type="checkbox" id="deliveryPreflightConfirmed"> I reviewed the site notes and have the listed gear.</label>
+      <button type="button" class="primary huge" data-dnext>CONFIRM LOADOUT → CONTINUE</button></div>
+    </section>
+
+    <section class="delivery-step" data-dstep="2">
+      <div class="panel wizard-card"><div class="step-kicker">STEP 2 · GET THERE</div><h1>TODAY'S DELIVERY</h1>
       <h2>${esc(w.customer_name||'Customer')}</h2><p><b>${esc([brand,model].filter(Boolean).join(' ')||w.complaint||'Spa delivery')}</b></p>
       <p>${esc(addrText)}<br><a href="tel:${esc(w.phone||'')}">${esc(w.phone||'No phone')}</a></p>
       ${wazeLink(w,'OPEN IN WAZE')}
       <button type="button" class="primary huge" data-dnext>I'M AT THE CUSTOMER → CONTINUE</button></div>
     </section>
 
-    <section class="delivery-step" data-dstep="2">
-      <div class="panel wizard-card"><div class="step-kicker">STEP 2 · VERIFY SPA</div><h1>Is this the correct spa?</h1>
+    <section class="delivery-step" data-dstep="3">
+      <div class="panel wizard-card"><div class="step-kicker">STEP 3 · VERIFY SPA</div><h1>Is this the correct spa?</h1>
       <p><b>Expected:</b> ${esc([brand,model].filter(Boolean).join(' ')||'Spa')}</p>
       <label class="confirm-tile"><input type="checkbox" id="deliveryCorrectSpa" ${w.delivery_correct_spa?'checked':''}> YES — THIS IS THE CORRECT SPA</label>
       <label>ENTER SERIAL NUMBER FROM THE SPA<input id="deliverySerial" value="${esc(w.delivery_serial_number||w.serial_number||'')}" autocomplete="off"></label>
@@ -146,16 +156,16 @@ function renderDeliveryWizard(x){
       <button type="button" class="ghost dark huge" id="wrongSpa">NO — REPORT A PROBLEM</button></div>
     </section>
 
-    <section class="delivery-step" data-dstep="3">
-      <div class="panel wizard-card"><div class="step-kicker">STEP 3 · CHECK THE ITEMS</div><h1>Tell us what happened to each item.</h1>
+    <section class="delivery-step" data-dstep="4">
+      <div class="panel wizard-card"><div class="step-kicker">STEP 4 · CHECK THE ITEMS</div><h1>Tell us what happened to each item.</h1>
       <p>Mark each item delivered, owed, or backordered. If something is missing, mark it owed so the office can follow up. You can still complete the delivery.</p>
       <div id="deliveryItemChecklist">${itemInputs}</div>
       <label>Cover lifter / accessory details<input id="deliveryLifter" value="${esc(lifter)}" placeholder="Name the cover lifter, or leave blank if none"></label>
       <button type="button" class="primary huge" data-dnext>SAVE ITEM STATUS → CONTINUE</button></div>
     </section>
 
-    <section class="delivery-step" data-dstep="4">
-      <div class="panel wizard-card"><div class="step-kicker">STEP 4 · DAMAGE / BACKORDERS</div><h1>Stop and look around.</h1>
+    <section class="delivery-step" data-dstep="5">
+      <div class="panel wizard-card"><div class="step-kicker">STEP 5 · DAMAGE / BACKORDERS</div><h1>Stop and look around.</h1>
       <p>Check the spa and customer property. Missing items marked owed above will be included in this follow-up.</p>
       <label class="confirm-tile"><input type="radio" name="deliveryDamage" value="no" ${initialOwedSummary?'':'checked'}> NO OTHER PROBLEMS</label>
       <label class="confirm-tile"><input type="radio" name="deliveryDamage" value="yes" ${initialOwedSummary?'checked':''}> YES — DAMAGE OR ITEM FOLLOW-UP</label>
@@ -163,24 +173,24 @@ function renderDeliveryWizard(x){
       <button type="button" class="primary huge" data-dnext>SAVE REVIEW → CONTINUE</button></div>
     </section>
 
-    <section class="delivery-step" data-dstep="5">
-      <div class="panel wizard-card"><div class="step-kicker">STEP 5 · DELIVERY PHOTO</div><h1>Take the proof-of-delivery photo.</h1>
+    <section class="delivery-step" data-dstep="6">
+      <div class="panel wizard-card"><div class="step-kicker">STEP 6 · DELIVERY PHOTO</div><h1>Take the proof-of-delivery photo.</h1>
       <p>Take a clear picture showing the spa delivered and in place.</p>
       <input type="file" id="deliveryProofFile" accept="image/*" capture="environment">
       <div id="deliveryProofStatus" class="photo-status ${w.delivery_proof_photo?'ok':''}">${w.delivery_proof_photo?'PHOTO STORED ✓':'NO PHOTO YET'}</div>
       <button type="button" class="primary huge" data-dnext>PHOTO TAKEN → CONTINUE</button></div>
     </section>
 
-    <section class="delivery-step" data-dstep="6">
-      <div class="panel wizard-card"><div class="step-kicker">STEP 6 · HAPPY PICTURE</div><h1>Ask the customer to stand beside the spa.</h1>
+    <section class="delivery-step" data-dstep="7">
+      <div class="panel wizard-card"><div class="step-kicker">STEP 7 · HAPPY PICTURE</div><h1>Ask the customer to stand beside the spa.</h1>
       <p><b>Say:</b> “We need one quick happy picture with your new spa.”</p>
       <input type="file" id="deliveryHappyFile" accept="image/*" capture="environment">
       <div id="deliveryHappyStatus" class="photo-status ${w.delivery_happy_photo?'ok':''}">${w.delivery_happy_photo?'PHOTO STORED ✓':'NO PHOTO YET'}</div>
       <button type="button" class="primary huge" data-dnext>HAPPY PICTURE TAKEN → CONTINUE</button></div>
     </section>
 
-    <section class="delivery-step customer-screen" data-dstep="7">
-      <div class="panel wizard-card"><div class="handoff">HAND THE PHONE TO THE CUSTOMER</div><div class="step-kicker">STEP 7 · CUSTOMER REVIEW</div>
+    <section class="delivery-step customer-screen" data-dstep="8">
+      <div class="panel wizard-card"><div class="handoff">HAND THE PHONE TO THE CUSTOMER</div><div class="step-kicker">STEP 8 · CUSTOMER REVIEW</div>
       <h1>Please review your delivery.</h1>
       <p><b>Customer:</b> ${esc(w.customer_name||'')}<br><b>Address:</b> ${esc(addrText)}<br><b>Spa:</b> ${esc([brand,model].filter(Boolean).join(' '))}</p>
       <p><b>Serial:</b> <span id="deliveryReviewSerial"></span><br><b>Cover lifter:</b> <span id="deliveryReviewLifter"></span><br><b>Item status:</b><br><span id="deliveryReviewItems">${itemReview()}</span><br><b>Notes:</b> <span id="deliveryReviewNotes"></span></p>
@@ -188,23 +198,23 @@ function renderDeliveryWizard(x){
       <button type="button" class="primary huge" data-dnext>I HAVE REVIEWED → CONTINUE</button></div>
     </section>
 
-    <section class="delivery-step customer-screen" data-dstep="8">
-      <div class="panel wizard-card"><div class="step-kicker">STEP 8 · CUSTOMER ACKNOWLEDGEMENT</div><h1>Please read this statement.</h1>
+    <section class="delivery-step customer-screen" data-dstep="9">
+      <div class="panel wizard-card"><div class="step-kicker">STEP 9 · CUSTOMER ACKNOWLEDGEMENT</div><h1>Please read this statement.</h1>
       <div class="acceptance-box">I acknowledge receipt of items marked Delivered. Items marked Owed to customer or Backordered were not delivered and remain due to me. I have reviewed the delivery information and any follow-up notes shown above.</div>
       <label class="confirm-tile"><input type="checkbox" id="deliveryAcceptance" ${w.delivery_acceptance_confirmed?'checked':''}> I ACKNOWLEDGE ITEMS DELIVERED AND ITEMS STILL OWED</label>
       <button type="button" class="primary huge" data-dnext>ACCEPT & CONTINUE</button></div>
     </section>
 
-    <section class="delivery-step customer-screen" data-dstep="9">
-      <div class="panel wizard-card"><div class="step-kicker">STEP 9 · CUSTOMER SIGNATURE</div><h1>SIGN HERE WITH YOUR FINGER</h1>
+    <section class="delivery-step customer-screen" data-dstep="10">
+      <div class="panel wizard-card"><div class="step-kicker">STEP 10 · CUSTOMER SIGNATURE</div><h1>SIGN HERE WITH YOUR FINGER</h1>
       <canvas id="deliverySignature" width="700" height="280" class="signature-pad"></canvas>
       <div class="actions"><button type="button" class="ghost dark" id="clearDeliverySignature">CLEAR SIGNATURE</button><button type="button" class="primary" id="acceptDeliverySignature">ACCEPT SIGNATURE</button></div>
       <div id="deliverySignatureStatus" class="photo-status ${w.delivery_signature_accepted?'ok':''}">${w.delivery_signature_accepted?'SIGNATURE ACCEPTED ✓':'SIGNATURE NOT ACCEPTED'}</div>
       <button type="button" class="primary huge" data-dnext>SIGNATURE ACCEPTED → CONTINUE</button></div>
     </section>
 
-    <section class="delivery-step" data-dstep="10">
-      <div class="panel wizard-card"><div class="step-kicker">STEP 10 · FINAL CHECK</div><h1>Do not leave until every item is green.</h1>
+    <section class="delivery-step" data-dstep="11">
+      <div class="panel wizard-card"><div class="step-kicker">STEP 11 · FINAL CHECK</div><h1>Do not leave until every item is green.</h1>
       <div id="deliveryFinalChecks"></div>
       <button type="button" id="completeDelivery" class="primary huge" disabled>COMPLETE DELIVERY</button>
       <button type="button" class="ghost dark huge" id="loopBackBottom">BACK TO DELIVERY LOOP WITHOUT COMPLETING</button></div>
@@ -218,75 +228,42 @@ function renderDeliveryWizard(x){
     if(wrap)wrap.hidden=!['owed','backordered'].includes(select.value);
   }));
   function showStep(n){
-    step=Math.max(1,Math.min(10,n));
+    step=Math.max(1,Math.min(11,n));
     steps.forEach(el=>el.classList.toggle('active',Number(el.dataset.dstep)===step));
-    $('#deliveryStepLabel').textContent='STEP '+step+' OF 10';
-    $('#deliveryStepBar').style.width=(step*10)+'%';
+    $('#deliveryStepLabel').textContent='STEP '+step+' OF 11';
+    $('#deliveryStepBar').style.width=(step/11*100)+'%';
     if(step===7){
       $('#deliveryReviewSerial').textContent=$('#deliverySerial').value||'Missing';
       $('#deliveryReviewLifter').textContent=$('#deliveryLifter').value||'None';
       $('#deliveryReviewItems').innerHTML=itemReview();
       $('#deliveryReviewNotes').textContent=$('#deliveryNotes').value||'No issues noted.';
     }
-    if(step===10)renderDeliveryFinal();
+    if(step===11)renderDeliveryFinal();
     window.scrollTo({top:0,behavior:'smooth'});
   }
   async function next(){
     try{
-      if(step===1){showStep(2);return}
-      if(step===2){
-        if(!$('#deliveryCorrectSpa').checked)return alert('Confirm this is the correct spa.');
-        const serial=$('#deliverySerial').value.trim();if(!serial)return alert('Enter the spa serial number.');
-        await saveDeliveryProgress({correct_spa:true,serial_number:serial});showStep(3);return;
-      }
-      if(step===3){
-        const statuses=$('.deliveryItemStatus').map(select=>{
-          const status=select.value,key=select.dataset.itemKey,noteField=$('[data-item-note="'+key+'"]');
-          let note=noteField?.value.trim()||'';
-          if(!status)return null;
-          if(status==='owed'&&!note)note='Not on the delivery truck. Office follow-up required.';
-          if(status==='backordered'&&!note)note='Backordered. Arrange delivery when received.';
-          return {key,description:select.dataset.itemDescription,quantity:Number(select.dataset.itemQuantity)||1,status,note};
-        });
-        if(statuses.some(s=>!s))return alert('Choose a status for every item: delivered, owed, backordered, or not included.');
-        const summary=owedSummary(statuses),prior=String(currentJob.delivery_exception_notes||'').trim();
-        const notes=summary&& !prior.includes(summary)?[prior,summary].filter(Boolean).join(' · '):prior;
-        await saveDeliveryProgress({package_confirmed:true,cover_lifter:$('#deliveryLifter').value.trim(),item_statuses:statuses,exception_notes:notes});
-        savedStatusByKey.clear();statuses.forEach(s=>savedStatusByKey.set(s.key,s));
-        if(summary){const yes=$('[name=deliveryDamage][value="yes"]');if(yes)yes.checked=true;$('#deliveryNotes').value=notes}
-        showStep(4);return;
-      }
+      if(step===1){if(!$('#deliveryPreflightConfirmed').checked)return alert('Review the site notes and confirm the listed gear is loaded.');showStep(2);return}
+      if(step===2){showStep(deliveryReadyStep(currentJob)+1);return}
+      if(step===3){if(!$('#deliveryCorrectSpa').checked)return alert('Confirm this is the correct spa.');const serial=$('#deliverySerial').value.trim();if(!serial)return alert('Enter the spa serial number.');await saveDeliveryProgress({correct_spa:true,serial_number:serial});showStep(4);return}
       if(step===4){
-        const choice=document.querySelector('[name=deliveryDamage]:checked');if(!choice)return alert('Choose NO PROBLEMS or YES.');
-        if(choice.value==='yes'&&!$('#deliveryNotes').value.trim())return alert('Enter the damage / missing item / backorder details.');
-        await saveDeliveryProgress({damage_reviewed:true,exception_notes:$('#deliveryNotes').value.trim()});showStep(5);return;
+        const statuses=$('.deliveryItemStatus').map(select=>{const status=select.value,key=select.dataset.itemKey,noteField=$('[data-item-note="'+key+'"]');let note=noteField?.value.trim()||'';if(!status)return null;if(status==='owed'&&!note)note='Not on the delivery truck. Office follow-up required.';if(status==='backordered'&&!note)note='Backordered. Arrange delivery when received.';return {key,description:select.dataset.itemDescription,quantity:Number(select.dataset.itemQuantity)||1,status,note};});
+        if(statuses.some(s=>!s))return alert('Choose a status for every item: delivered, owed, backordered, or not included.');
+        const summary=owedSummary(statuses),prior=String(currentJob.delivery_exception_notes||'').trim(),notes=summary&&!prior.includes(summary)?[prior,summary].filter(Boolean).join(' · '):prior;
+        await saveDeliveryProgress({package_confirmed:true,cover_lifter:$('#deliveryLifter').value.trim(),item_statuses:statuses,exception_notes:notes});savedStatusByKey.clear();statuses.forEach(s=>savedStatusByKey.set(s.key,s));if(summary){const yes=$('[name=deliveryDamage][value="yes"]');if(yes)yes.checked=true;$('#deliveryNotes').value=notes}showStep(5);return;
       }
-      if(step===5){
-        if(!currentJob.delivery_proof_photo)return alert('Take the proof-of-delivery photo before continuing.');
-        showStep(6);return;
-      }
-      if(step===6){
-        if(!currentJob.delivery_happy_photo)return alert('Take the happy picture before continuing.');
-        showStep(7);return;
-      }
-      if(step===7){
-        if(!$('#deliveryCustomerReviewed').checked)return alert('Customer must review the delivery and check the box.');
-        await saveDeliveryProgress({customer_reviewed:true});showStep(8);return;
-      }
-      if(step===8){
-        if(!$('#deliveryAcceptance').checked)return alert('Customer must accept the acknowledgement.');
-        await saveDeliveryProgress({acceptance_confirmed:true});showStep(9);return;
-      }
-      if(step===9){
-        if(!signatureAccepted)return alert('Customer must sign and tap ACCEPT SIGNATURE.');
-        showStep(10);return;
-      }
+      if(step===5){const choice=document.querySelector('[name=deliveryDamage]:checked');if(!choice)return alert('Choose NO PROBLEMS or YES.');if(choice.value==='yes'&&!$('#deliveryNotes').value.trim())return alert('Enter the damage / missing item / backorder details.');await saveDeliveryProgress({damage_reviewed:true,exception_notes:$('#deliveryNotes').value.trim()});showStep(6);return}
+      if(step===6){if(!currentJob.delivery_proof_photo)return alert('Take the proof-of-delivery photo before continuing.');showStep(7);return}
+      if(step===7){if(!currentJob.delivery_happy_photo)return alert('Take the happy picture before continuing.');showStep(8);return}
+      if(step===8){if(!$('#deliveryCustomerReviewed').checked)return alert('Customer must review the delivery and check the box.');await saveDeliveryProgress({customer_reviewed:true});showStep(9);return}
+      if(step===9){if(!$('#deliveryAcceptance').checked)return alert('Customer must accept the acknowledgement.');await saveDeliveryProgress({acceptance_confirmed:true});showStep(10);return}
+      if(step===10){if(!signatureAccepted)return alert('Customer must sign and tap ACCEPT SIGNATURE.');showStep(11);return}
     }catch(e){alert(e.message)}
   }
   $$('[data-dnext]').forEach(b=>b.onclick=next);
   const backLoop=()=>showFieldView('jobsView');
   $('#loopBack').onclick=backLoop;$('#loopBackBottom').onclick=backLoop;
-  $('#wrongSpa').onclick=async()=>{const notes=($('#deliveryNotes')?.value||'')+'\nWrong spa / model';await saveDeliveryProgress({exception_notes:notes.trim()});showStep(4)};
+  $('#wrongSpa').onclick=async()=>{const notes=($('#deliveryNotes')?.value||'')+'\nWrong spa / model';await saveDeliveryProgress({exception_notes:notes.trim()});showStep(5)};
 
   async function persistPhoto(kind,file){
     if(!file)return;
