@@ -11,8 +11,8 @@
         <button type="button" class="vincent-helper-close" aria-label="Close Vincent panel">×</button>
       </div>
       <p>Need help with a service or delivery task?</p>
-      <a class="vincent-helper-open" href="https://vega-os.onrender.com/" target="_blank" rel="noopener noreferrer">Open Vincent in VEGA</a>
-      <small>Choose a task there. Sign in if asked.</small>
+      <button type="button" class="vincent-helper-open">Open Vincent in VEGA</button>
+      <small>Opening Vincent with your current Operations sign-in.</small>
     </section>
     <button type="button" class="vincent-helper-launch" aria-label="Ask Vincent for help" aria-expanded="false" aria-controls="vincentHelperPanel">
       <img src="/assets/vincent-helper.webp" alt="" width="62" height="82">
@@ -27,6 +27,14 @@
     launch.setAttribute('aria-expanded', String(open));
   };
   launch.addEventListener('click', () => setOpen(panel.hidden));
+  helper.querySelector('.vincent-helper-open').addEventListener('click', async () => {
+    const token=sessionStorage.getItem('htfoServiceToken')||'';
+    if(!token){window.location.assign('/');return;}
+    const button=helper.querySelector('.vincent-helper-open');button.disabled=true;
+    try{const response=await fetch('/api/service/auth/vega-sso/issue',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});const data=await response.json().catch(()=>({}));if(!response.ok||!data.url)throw new Error(data.error||'Could not open Vincent.');window.open(data.url,'_blank','noopener');}
+    catch(error){const note=helper.querySelector('.vincent-helper-panel small');note.textContent=error.message;}
+    finally{button.disabled=false;}
+  });
   close.addEventListener('click', () => { setOpen(false); launch.focus(); });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !panel.hidden) { setOpen(false); launch.focus(); }
