@@ -38,7 +38,8 @@
   const panel = helper.querySelector('.vincent-helper-panel');
   const close = helper.querySelector('.vincent-helper-close');
   const guide = fieldMode ? [
-    {title:'Get to the right home',text:'Check the customer name and address in the delivery card. Use the map button if you need directions.',target:'.delivery-step[data-dstep="1"] .wizard-card'},
+    {title:'Review the site and loadout',text:'Before leaving the shop, read the office notes. Make sure the truck has any listed gear, such as ramps or PVC pipe. If notes are blank or unclear, call Rick before leaving.',target:'#deliveryPreflightNotes'},
+    {title:'Get to the right home',text:'Check the customer name and address in the delivery card. Use the map button if you need directions.',target:'.delivery-step[data-dstep="2"] .wizard-card'},
     {title:'Match the spa',text:'Make sure this is the right spa, then enter the serial number from its label. Stop and report it if the spa is wrong.',target:'#deliverySerial'},
     {title:'Check every included item',text:'Choose Delivered, Owed, or Backordered for each item. If the chem kit or anything else is missing, mark it owed or backordered and add the note. You can continue; the office will see what is still due.',target:'#deliveryItemChecklist'},
     {title:'Record damage or missing items',text:'Look over the spa and the customer’s property. Choose the right answer and leave clear notes for the office.',target:'#deliveryNotes'},
