@@ -7,39 +7,103 @@
   helper.innerHTML = `
     <section class="vincent-helper-panel" id="vincentHelperPanel" hidden aria-labelledby="vincentHelperTitle">
       <div class="vincent-helper-panel-head">
-        <strong id="vincentHelperTitle">Vincent</strong>
+        <strong id="vincentHelperTitle">Vincent · Service guide</strong>
         <button type="button" class="vincent-helper-close" aria-label="Close Vincent panel">×</button>
       </div>
-      <p>Need help with a service or delivery task?</p>
-      <button type="button" class="vincent-helper-open">Open Vincent in VEGA</button>
-      <small>Opening Vincent with your current Operations sign-in.</small>
+      <p id="vincentGuideIntro">I can walk you through the service call in this screen. You stay in control of each entry and the final save.</p>
+      <div id="vincentGuide" hidden>
+        <div class="vincent-guide-progress" id="vincentGuideProgress"></div>
+        <h3 id="vincentGuideTitle"></h3>
+        <p id="vincentGuideText"></p>
+        <div class="vincent-guide-actions">
+          <button type="button" class="vincent-helper-open" id="vincentGuideStart">Start a service call</button>
+          <button type="button" class="vincent-helper-open" id="vincentGuidePoint" hidden>Point me to this part</button>
+          <div class="vincent-guide-nav" id="vincentGuideNav" hidden>
+            <button type="button" class="vincent-guide-secondary" id="vincentGuideBack">Back</button>
+            <button type="button" class="vincent-helper-open" id="vincentGuideNext">Next step</button>
+          </div>
+        </div>
+      </div>
+      <button type="button" class="vincent-guide-restart" id="vincentGuideRestart" hidden>Start over</button>
+      <a class="vincent-helper-open vincent-helper-vega" href="https://vega-os.onrender.com/" target="_blank" rel="noopener noreferrer">Open Vincent chat in Vega</a>
+      <small id="vincentHelperStatus">The guide points to the existing CRM fields. It does not save, schedule or send anything for you.</small>
     </section>
     <button type="button" class="vincent-helper-launch" aria-label="Ask Vincent for help" aria-expanded="false" aria-controls="vincentHelperPanel">
-      <img src="/assets/vincent-helper.webp" alt="" width="62" height="82">
+      <img src="assets/vincent-helper.webp" alt="" width="62" height="82">
       <span class="vincent-helper-label">Need a hand?</span>
     </button>`;
   document.body.append(helper);
   const launch = helper.querySelector('.vincent-helper-launch');
   const panel = helper.querySelector('.vincent-helper-panel');
   const close = helper.querySelector('.vincent-helper-close');
-  const setOpen = (open) => {
-    panel.hidden = !open;
-    launch.setAttribute('aria-expanded', String(open));
-  };
-  launch.addEventListener('click', () => setOpen(panel.hidden));
-  helper.querySelector('.vincent-helper-open').addEventListener('click', async () => {
+  const guide = [
+    {title:'Find and select the customer',text:'Search by name, phone, email or address. Select the matching customer and confirm it is the right person before continuing.',target:'#workCustomerSearch'},
+    {title:'Check payment authorization',text:'Use the Payment Method box. Send the card authorization by text or email, or use cash/check only when it has manager approval. If authorization is pending, keep the appointment tentative.',target:'#workCardAuthDeliveryChannel'},
+    {title:'Describe the problem',text:'Enter the customer’s description, choose their spa or equipment if known, and mark warranty only when the customer reports it may apply.',target:'#workDescription'},
+    {title:'Choose the time and tech',text:'Set the proposed appointment time and assign the technician. Add priority and internal notes when useful.',target:'#workForm [name="scheduled_start"]'},
+    {title:'Review before creating',text:'Read the customer, problem, equipment and appointment details back. Rick creates the work order when everything is correct.',target:'#saveWork'}
+  ];
+  let step=-1, highlighted=null;
+  const setOpen = (open) => { panel.hidden = !open; launch.setAttribute('aria-expanded', String(open)); };
+  function clearHighlight(){if(highlighted){highlighted.classList.remove('vincent-highlight');highlighted=null;}}
+  function paint(){
+    const active=step>=0;
+    helper.querySelector('#vincentGuide').hidden=false;
+    helper.querySelector('#vincentGuideIntro').hidden=active;
+    helper.querySelector('#vincentGuideStart').hidden=active;
+    helper.querySelector('#vincentGuidePoint').hidden=!active;
+    helper.querySelector('#vincentGuideNav').hidden=!active;
+    helper.querySelector('#vincentGuideRestart').hidden=!active;
+    if(active){
+      helper.querySelector('#vincentGuideProgress').textContent='Step '+(step+1)+' of '+guide.length;
+      helper.querySelector('#vincentGuideTitle').textContent=guide[step].title;
+      helper.querySelector('#vincentGuideText').textContent=guide[step].text;
+      helper.querySelector('#vincentGuideBack').disabled=step===0;
+      helper.querySelector('#vincentGuideNext').textContent=step===guide.length-1?'Finish guide':'Next step';
+    }else{
+      helper.querySelector('#vincentGuideTitle').textContent='';
+      helper.querySelector('#vincentGuideText').textContent='';
+    }
+  }
+  launch.addEventListener('click', () => { setOpen(panel.hidden); if(!panel.hidden)paint(); });
+  close.addEventListener('click', () => { setOpen(false); launch.focus(); });
+  helper.querySelector('#vincentGuideStart').addEventListener('click', () => {
+    const schedule=document.querySelector('[data-view="schedule"]');
+    if(schedule)schedule.click();
+    window.setTimeout(()=>{
+      const button=document.getElementById('newWorkOrderBtn');
+      if(button&&!button.hidden)button.click();
+      step=0;paint();pointToStep();
+    },80);
+  });
+  function pointToStep(){
+    clearHighlight();
+    const target=document.querySelector(guide[step]?.target||'');
+    if(!target||target.hidden)return;
+    target.scrollIntoView({behavior:'smooth',block:'center'});
+    if(target.matches('input,textarea,select,button'))target.focus({preventScroll:true});
+    target.classList.add('vincent-highlight');highlighted=target;
+  }
+  helper.querySelector('#vincentGuidePoint').addEventListener('click',pointToStep);
+  helper.querySelector('#vincentGuideBack').addEventListener('click',()=>{if(step>0){step--;paint();pointToStep();}});
+  helper.querySelector('#vincentGuideNext').addEventListener('click',()=>{
+    clearHighlight();
+    if(step>=guide.length-1){step=-1;paint();helper.querySelector('#vincentGuideStatus');return;}
+    step++;paint();pointToStep();
+  });
+  helper.querySelector('#vincentGuideRestart').addEventListener('click',()=>{clearHighlight();step=-1;paint();});
+  helper.querySelector('.vincent-helper-vega').addEventListener('click', async (event) => {
+    event.preventDefault();
     const token=sessionStorage.getItem('htfoServiceToken')||'';
     if(!token){window.location.assign('/');return;}
-    const button=helper.querySelector('.vincent-helper-open');button.disabled=true;
+    const button=event.currentTarget;button.textContent='Opening Vincent…';button.setAttribute('aria-disabled','true');
     try{const response=await fetch('/api/service/auth/vega-sso/issue',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});const data=await response.json().catch(()=>({}));if(!response.ok||!data.url)throw new Error(data.error||'Could not open Vincent.');window.open(data.url,'_blank','noopener');}
-    catch(error){const note=helper.querySelector('.vincent-helper-panel small');note.textContent=error.message;}
-    finally{button.disabled=false;}
+    catch(error){helper.querySelector('#vincentHelperStatus').textContent=error.message;}
+    finally{button.textContent='Open Vincent chat in Vega';button.removeAttribute('aria-disabled');}
   });
-  close.addEventListener('click', () => { setOpen(false); launch.focus(); });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !panel.hidden) { setOpen(false); launch.focus(); }
+    if (event.key === 'Escape' && !panel.hidden) { clearHighlight();setOpen(false); launch.focus(); }
   });
-  // Keep the floating character out of the way while staff are entering field data.
   document.addEventListener('focusin', (event) => {
     if (event.target.matches('input, textarea, select')) helper.classList.add('vincent-helper-editing');
   });
@@ -50,4 +114,5 @@
       }, 0);
     }
   });
+  paint();
 })();
