@@ -15,7 +15,7 @@
       <small>Choose a task there. Sign in if asked.</small>
     </section>
     <button type="button" class="vincent-helper-launch" aria-label="Ask Vincent for help" aria-expanded="false" aria-controls="vincentHelperPanel">
-      <img src="assets/vincent-helper.webp" alt="" width="62" height="82">
+      <img src="/assets/vincent-helper.webp" alt="" width="62" height="82">
       <span class="vincent-helper-label">Need a hand?</span>
     </button>`;
   document.body.append(helper);
