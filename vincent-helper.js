@@ -44,22 +44,28 @@
     {title:'Review before creating',text:'Read the customer, problem, equipment and appointment details back. Rick creates the work order when everything is correct.',target:'#saveWork'}
   ];
   let step=-1, highlighted=null;
+  const introText='I can walk you through the service call in this screen. You stay in control of each entry and the final save.';
   const setOpen = (open) => { panel.hidden = !open; launch.setAttribute('aria-expanded', String(open)); };
   function clearHighlight(){if(highlighted){highlighted.classList.remove('vincent-highlight');highlighted=null;}}
   function paint(){
-    const active=step>=0;
+    const active=step>=0&&step<guide.length;
+    const done=step===guide.length;
     helper.querySelector('#vincentGuide').hidden=false;
     helper.querySelector('#vincentGuideIntro').hidden=active;
-    helper.querySelector('#vincentGuideStart').hidden=active;
+    helper.querySelector('#vincentGuideIntro').textContent=done?'Nice work. You completed the service-call walkthrough. The work order is ready for Rick to review and create.':introText;
+    helper.querySelector('#vincentGuideStart').hidden=active||done;
     helper.querySelector('#vincentGuidePoint').hidden=!active;
     helper.querySelector('#vincentGuideNav').hidden=!active;
-    helper.querySelector('#vincentGuideRestart').hidden=!active;
+    helper.querySelector('#vincentGuideRestart').hidden=!done;
     if(active){
       helper.querySelector('#vincentGuideProgress').textContent='Step '+(step+1)+' of '+guide.length;
       helper.querySelector('#vincentGuideTitle').textContent=guide[step].title;
       helper.querySelector('#vincentGuideText').textContent=guide[step].text;
       helper.querySelector('#vincentGuideBack').disabled=step===0;
       helper.querySelector('#vincentGuideNext').textContent=step===guide.length-1?'Finish guide':'Next step';
+    }else if(done){
+      helper.querySelector('#vincentGuideTitle').textContent='Service call walkthrough complete';
+      helper.querySelector('#vincentGuideText').textContent='Review the form, then Rick can create the work order.';
     }else{
       helper.querySelector('#vincentGuideTitle').textContent='';
       helper.querySelector('#vincentGuideText').textContent='';
@@ -81,14 +87,13 @@
     const target=document.querySelector(guide[step]?.target||'');
     if(!target||target.hidden)return;
     target.scrollIntoView({behavior:'smooth',block:'center'});
-    if(target.matches('input,textarea,select,button'))target.focus({preventScroll:true});
     target.classList.add('vincent-highlight');highlighted=target;
   }
   helper.querySelector('#vincentGuidePoint').addEventListener('click',pointToStep);
   helper.querySelector('#vincentGuideBack').addEventListener('click',()=>{if(step>0){step--;paint();pointToStep();}});
   helper.querySelector('#vincentGuideNext').addEventListener('click',()=>{
     clearHighlight();
-    if(step>=guide.length-1){step=-1;paint();helper.querySelector('#vincentGuideStatus');return;}
+    if(step>=guide.length-1){step=guide.length;paint();return;}
     step++;paint();pointToStep();
   });
   helper.querySelector('#vincentGuideRestart').addEventListener('click',()=>{clearHighlight();step=-1;paint();});
