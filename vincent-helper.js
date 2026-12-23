@@ -114,10 +114,22 @@
     event.preventDefault();
     const token=sessionStorage.getItem('htfoServiceToken')||'';
     if(!token){window.location.assign('/');return;}
-    const button=event.currentTarget;button.textContent='Opening Vincent…';button.setAttribute('aria-disabled','true');
-    try{const response=await fetch('/api/service/auth/vega-sso/issue',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});const data=await response.json().catch(()=>({}));if(!response.ok||!data.url)throw new Error(data.error||'Could not open Vincent.');window.open(data.url,'_blank','noopener');}
-    catch(error){helper.querySelector('#vincentHelperStatus').textContent=error.message;}
-    finally{button.textContent='Open Vincent chat in Vega';button.removeAttribute('aria-disabled');}
+    const button=event.currentTarget;
+    const handoff=window.open('about:blank','_blank');
+    if(!handoff){helper.querySelector('#vincentHelperStatus').textContent='Allow pop-ups for Operations to open Vincent.';return;}
+    handoff.opener=null;
+    button.textContent='Opening Vincent…';button.setAttribute('aria-disabled','true');
+    try{
+      const response=await fetch('/api/service/auth/vega-sso/issue',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok||!data.url)throw new Error(data.error||'Could not open Vincent.');
+      handoff.location.href=data.url;
+    }catch(error){
+      handoff.close();
+      helper.querySelector('#vincentHelperStatus').textContent=error.message;
+    }finally{
+      button.textContent='Open Vincent chat in Vega';button.removeAttribute('aria-disabled');
+    }
   });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !panel.hidden) { clearHighlight();setOpen(false); launch.focus(); }
