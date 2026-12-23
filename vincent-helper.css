@@ -1,0 +1,15 @@
+.vincent-helper{position:fixed;right:16px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:950;display:grid;justify-items:end;gap:8px;font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.vincent-helper-launch{position:relative;display:grid;place-items:center;width:72px;height:82px;padding:0 5px 12px;border:1px solid rgba(11,49,79,.16);border-radius:20px;background:#fff;box-shadow:0 5px 18px rgba(12,35,55,.2);cursor:pointer;transition:transform .15s ease,box-shadow .15s ease}
+.vincent-helper-launch:hover{transform:translateY(-2px);box-shadow:0 8px 22px rgba(12,35,55,.25)}
+.vincent-helper-launch img{display:block;width:58px;height:72px;object-fit:contain;object-position:center bottom}
+.vincent-helper-label{position:absolute;left:50%;bottom:-7px;transform:translateX(-50%);white-space:nowrap;border-radius:999px;background:#0b314f;color:#fff;padding:3px 8px;font-size:10px;line-height:1.2;font-weight:750}
+.vincent-helper-panel{width:min(330px,calc(100vw - 24px));padding:14px;border:1px solid #dfe5ec;border-radius:14px;background:#fff;box-shadow:0 12px 36px rgba(12,35,55,.22);color:#17202a}
+.vincent-helper-panel-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.vincent-helper-panel-head strong{font-size:1rem}
+.vincent-helper-close{width:34px;height:34px;padding:0;border-radius:9px;background:#e9eef5;color:#17202a;font-size:1.3rem;line-height:1}
+.vincent-helper-panel p{margin:8px 0 12px;color:#53606b}
+.vincent-helper-open{display:block;text-align:center;text-decoration:none;border-radius:9px;padding:11px 12px;background:#0b5cab;color:#fff;font-weight:750}
+.vincent-helper-panel small{display:block;margin-top:9px;color:#66717d}
+.vincent-helper-launch:focus-visible,.vincent-helper-close:focus-visible,.vincent-helper-open:focus-visible{outline:3px solid #f0a33a;outline-offset:3px}
+@media(max-width:760px){.vincent-helper{right:10px;bottom:calc(10px + env(safe-area-inset-bottom))}.vincent-helper-launch{width:62px;height:74px;border-radius:17px}.vincent-helper-launch img{width:51px;height:64px}.vincent-helper-panel{width:min(340px,calc(100vw - 20px))}.vincent-helper.vincent-helper-editing{display:none}}
+@media(prefers-reduced-motion:reduce){.vincent-helper-launch{transition:none}}
