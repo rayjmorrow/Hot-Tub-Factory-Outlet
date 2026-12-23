@@ -1,5 +1,6 @@
 (() => {
   if (document.getElementById('vincentHelper')) return;
+  const fieldMode = location.pathname === '/field';
   const helper = document.createElement('aside');
   helper.id = 'vincentHelper';
   helper.className = 'vincent-helper';
@@ -7,16 +8,16 @@
   helper.innerHTML = `
     <section class="vincent-helper-panel" id="vincentHelperPanel" hidden aria-labelledby="vincentHelperTitle">
       <div class="vincent-helper-panel-head">
-        <strong id="vincentHelperTitle">Vincent · Service guide</strong>
+        <strong id="vincentHelperTitle">${fieldMode ? "Vincent · Delivery guide" : "Vincent · Service guide"}</strong>
         <button type="button" class="vincent-helper-close" aria-label="Close Vincent panel">×</button>
       </div>
-      <p id="vincentGuideIntro">I can walk you through the service call in this screen. You stay in control of each entry and the final save.</p>
+      <p id="vincentGuideIntro">${fieldMode ? "Open a delivery first, then Vincent can clarify each step. Missing items can be marked owed or backordered so the office can follow up." : "I can walk you through the service call in this screen. You stay in control of each entry and the final save."}</p>
       <div id="vincentGuide" hidden>
         <div class="vincent-guide-progress" id="vincentGuideProgress"></div>
         <h3 id="vincentGuideTitle"></h3>
         <p id="vincentGuideText"></p>
         <div class="vincent-guide-actions">
-          <button type="button" class="vincent-helper-open" id="vincentGuideStart">Start a service call</button>
+          <button type="button" class="vincent-helper-open" id="vincentGuideStart">${fieldMode ? "Guide this delivery" : "Start a service call"}</button>
           <button type="button" class="vincent-helper-open" id="vincentGuidePoint" hidden>Point me to this part</button>
           <div class="vincent-guide-nav" id="vincentGuideNav" hidden>
             <button type="button" class="vincent-guide-secondary" id="vincentGuideBack">Back</button>
@@ -36,7 +37,18 @@
   const launch = helper.querySelector('.vincent-helper-launch');
   const panel = helper.querySelector('.vincent-helper-panel');
   const close = helper.querySelector('.vincent-helper-close');
-  const guide = [
+  const guide = fieldMode ? [
+    {title:'Get to the right home',text:'Check the customer name and address in the delivery card. Use the map button if you need directions.',target:'.delivery-step[data-dstep="1"] .wizard-card'},
+    {title:'Match the spa',text:'Make sure this is the right spa, then enter the serial number from its label. Stop and report it if the spa is wrong.',target:'#deliverySerial'},
+    {title:'Check every included item',text:'Choose Delivered, Owed, or Backordered for each item. If the chem kit or anything else is missing, mark it owed or backordered and add the note. You can continue; the office will see what is still due.',target:'#deliveryItemChecklist'},
+    {title:'Record damage or missing items',text:'Look over the spa and the customer’s property. Choose the right answer and leave clear notes for the office.',target:'#deliveryNotes'},
+    {title:'Take the delivery photo',text:'Take a clear picture of the spa in place. Wait for PHOTO STORED before continuing.',target:'#deliveryProofFile'},
+    {title:'Take the happy picture',text:'Ask the customer to stand beside the new spa and take the photo. Wait for PHOTO STORED.',target:'#deliveryHappyFile'},
+    {title:'Let the customer review',text:'Hand the phone to the customer and let them check the delivery details.',target:'#deliveryCustomerReviewed'},
+    {title:'Confirm delivered and owed items',text:'The customer acknowledges what arrived and what remains owed or backordered.',target:'#deliveryAcceptance'},
+    {title:'Get the customer signature',text:'Have the customer sign with a finger, then tap ACCEPT SIGNATURE and confirm it says SIGNATURE ACCEPTED.',target:'#deliverySignature'},
+    {title:'Finish the delivery',text:'Check that every item is green. If an item is owed or backordered, the CRM keeps it visible for office follow-up. Tap COMPLETE DELIVERY only after the customer steps are done.',target:'#completeDelivery'}
+  ] : [
     {title:'Find and select the customer',text:'Search by name, phone, email or address. Select the matching customer and confirm it is the right person before continuing.',target:'#workCustomerSearch'},
     {title:'Check payment authorization',text:'Use the Payment Method box. Send the card authorization by text or email, or use cash/check only when it has manager approval. If authorization is pending, keep the appointment tentative.',target:'#workCardAuthDeliveryChannel'},
     {title:'Describe the problem',text:'Enter the customer’s description, choose their spa or equipment if known, and mark warranty only when the customer reports it may apply.',target:'#workDescription'},
@@ -55,7 +67,7 @@
     helper.querySelector('#vincentGuideIntro').textContent=done?'Nice work. You completed the service-call walkthrough. The work order is ready for Rick to review and create.':introText;
     helper.querySelector('#vincentGuideStart').hidden=active||done;
     helper.querySelector('#vincentGuidePoint').hidden=!active;
-    helper.querySelector('#vincentGuideNav').hidden=!active;
+    helper.querySelector('#vincentGuideNav').hidden=!active||fieldMode;
     helper.querySelector('#vincentGuideRestart').hidden=!done;
     if(active){
       helper.querySelector('#vincentGuideProgress').textContent='Step '+(step+1)+' of '+guide.length;
@@ -74,6 +86,7 @@
   launch.addEventListener('click', () => { setOpen(panel.hidden); if(!panel.hidden)paint(); });
   close.addEventListener('click', () => { setOpen(false); launch.focus(); });
   helper.querySelector('#vincentGuideStart').addEventListener('click', () => {
+    if(fieldMode){const label=document.querySelector('#deliveryStepLabel');if(!label){helper.querySelector('#vincentHelperStatus').textContent='Open a delivery from your list first. Vincent will be ready when its checklist is open.';return;}const match=label.textContent.match(/STEP\s+(\d+)/i);step=Math.max(0,Math.min(guide.length-1,Number(match?.[1]||1)-1));paint();pointToStep();return;}
     const schedule=document.querySelector('[data-view="schedule"]');
     if(schedule)schedule.click();
     window.setTimeout(()=>{
