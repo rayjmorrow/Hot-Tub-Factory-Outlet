@@ -16,6 +16,16 @@ import { ensureEmailTrackingSchema } from './crm-email-tracking-routes.js';
 
 const router=express.Router();
 const clean=v=>v==null?null:String(v).trim();
+function campaignImageData(value){
+  if(value==null||value==='')return null;
+  if(typeof value!=='string'||value.length>4_200_000)throw Error('Email image must be a PNG, JPEG, or GIF up to 3 MB.');
+  const match=value.match(/^data:(image\/(?:png|jpeg|gif));base64,([A-Za-z0-9+/]+={0,2})$/);
+  if(!match)throw Error('Email image must be a PNG, JPEG, or GIF.');
+  const bytes=Buffer.from(match[2],'base64');
+  if(!bytes.length||bytes.length>3*1024*1024)throw Error('Email image must be up to 3 MB.');
+  return value;
+}
+
 const secret=()=>{if(!process.env.SERVICE_JWT_SECRET)throw new Error('SERVICE_JWT_SECRET is required');return process.env.SERVICE_JWT_SECRET};
 function auth(req,res,next){try{const raw=(req.headers.authorization||'').replace(/^Bearer\s+/i,'');if(!raw)return res.status(401).json({error:'Login required'});req.user=jwt.verify(raw,secret());next()}catch{return res.status(401).json({error:'Session expired or invalid'})}}
 function role(req,res,next){if(!['admin','owner','manager','service_manager','sales'].includes(String(req.user?.role||'').toLowerCase()))return res.status(403).json({error:'CRM access requires a sales or management role'});next()}
@@ -343,6 +353,7 @@ router.post('/crm/v1/campaigns/email/preview',...guard,async(req,res)=>{try{
   await ensure();
   const ids=Array.isArray(req.body?.submission_ids)?req.body.submission_ids.map(clean).filter(Boolean).slice(0,250):[];
   const subjectTpl=String(req.body?.subject||'').trim(),bodyTpl=String(req.body?.template||'').trim();
+  const imageData=campaignImageData(req.body?.image_data_url);
   if(!ids.length||!subjectTpl||!bodyTpl)return res.status(400).json({error:'Recipients, subject and template are required'});
   const rows=(await q(`SELECT submission_id,first_name,last_name,email,product_interest,brand_interest,model_interest FROM crm_website_leads WHERE deleted_at IS NULL AND submission_id=ANY($1::text[])`,[ids])).rows;
   const recipients=rows.map(l=>({submission_id:l.submission_id,email:l.email,name:[l.first_name,l.last_name].filter(Boolean).join(' '),subject:merge(subjectTpl,l),body:merge(bodyTpl,l),sendable:Boolean(l.email)}));
@@ -350,7 +361,7 @@ router.post('/crm/v1/campaigns/email/preview',...guard,async(req,res)=>{try{
   const sendAllowed=mode==='enabled'||(mode==='test'&&isManager(req)&&testAudienceAllowed(rows.map(row=>row.email)));
   res.json({total:recipients.length,sendable:recipients.filter(x=>x.sendable).length,recipients,
     request_id:randomBytes(18).toString('hex'),mode,sendAllowed,
-    engagementMode:engagementMode(),trackingTestAllowed:engagementMode()==='test'&&isManager(req)&&engagementTestAudienceAllowed(rows.map(row=>row.email))});
+    engagementMode:engagementMode(),trackingTestAllowed:engagementMode()==='test'&&isManager(req)&&engagementTestAudienceAllowed(rows.map(row=>row.email)),imageAttached:Boolean(imageData)});
 }catch(e){res.status(500).json({error:e.message})}});
 
 router.post('/crm/v1/campaigns/email/send',...guard,async(req,res)=>{try{
@@ -359,6 +370,7 @@ router.post('/crm/v1/campaigns/email/send',...guard,async(req,res)=>{try{
   if(mode==='test'&&!isManager(req))return res.status(403).json({error:'Controlled email testing requires manager access.'});
   const ids=Array.isArray(req.body?.submission_ids)?[...new Set(req.body.submission_ids.map(clean).filter(Boolean))]:[];
   const subject=clean(req.body?.subject),template=clean(req.body?.template),requestId=clean(req.body?.request_id);
+  const imageData=campaignImageData(req.body?.image_data_url);
   if(req.body?.confirm!=='SEND')return res.status(400).json({error:'Campaign send requires confirmation.'});
   if(!ids.length||ids.length>250||!subject||!template||!/^[a-f0-9]{36}$/i.test(requestId||''))
     return res.status(400).json({error:'A preview request ID, 1–250 recipients, subject, and template are required.'});
@@ -377,7 +389,7 @@ router.post('/crm/v1/campaigns/email/send',...guard,async(req,res)=>{try{
   const sender=staffEmail(req.user);
   if(!sender)return res.status(503).json({error:'Salesperson sender address is not configured.'});
   const campaignId='gmail-'+createHash('sha256').update(JSON.stringify([actor,requestId])).digest('hex');
-  await enqueueEmailCampaign({id:campaignId,actor,sender,subject,mode,engagement,messages:rows.map(row=>({
+  await enqueueEmailCampaign({id:campaignId,actor,sender,subject,mode,engagement,imageDataUrl:imageData,messages:rows.map(row=>({
     ...row,subject:merge(subject,row).replace(/\s*\[HTFO-CRM:[^\]]+\]/gi,'').trim(),body:merge(template,row)
   }))});
   res.status(202).json({ok:true,campaign_id:campaignId,total:rows.length,queued:true});

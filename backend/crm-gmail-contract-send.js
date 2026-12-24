@@ -52,7 +52,7 @@ export async function sendSignedPdfWithGmail({from,to,recipient,subject,message,
  return {id:result.id};
 }
 
-export async function sendCrmEmailWithGmail({from,to,recipient,subject,message,replyTo,html,senderName}){
+export async function sendCrmEmailWithGmail({from,to,recipient,subject,message,replyTo,html,senderName,inlineImage}){
   const sender=cleanHeader(from),destination=cleanHeader(to),reply=cleanHeader(replyTo||from);
   const valid=v=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
   if(!valid(sender)||!valid(destination)||!valid(reply))throw Error('CRM sender, recipient, or reply-to email is invalid');
@@ -67,10 +67,18 @@ export async function sendCrmEmailWithGmail({from,to,recipient,subject,message,r
   const mimePart=(type,value)=>['Content-Type: '+type+'; charset=UTF-8','Content-Transfer-Encoding: base64','',
     ...(Buffer.from(String(value||'')).toString('base64').match(/.{1,76}/g)||[''])];
   const boundary='htfo_'+crypto.randomBytes(12).toString('hex');
-  const content=html
+  const alternative=html
     ? ['Content-Type: multipart/alternative; boundary="'+boundary+'"','','--'+boundary,
        ...mimePart('text/plain',message),'--'+boundary,...mimePart('text/html',html),'--'+boundary+'--']
     : mimePart('text/plain',message);
+  let content=alternative;
+  if(inlineImage){
+    if(!/^image\/(png|jpeg|gif)$/.test(inlineImage.mimeType)||!/^[A-Za-z0-9+/]+={0,2}$/.test(inlineImage.dataBase64||''))throw Error('Inline email image is invalid');
+    const related='htfo_related_'+crypto.randomBytes(12).toString('hex');
+    const imageLines=(inlineImage.dataBase64.match(/.{1,76}/g)||['']);
+    content=['Content-Type: multipart/related; boundary="'+related+'"','','--'+related,...alternative,'--'+related,
+      'Content-Type: '+inlineImage.mimeType,'Content-Transfer-Encoding: base64','Content-ID: <'+cleanHeader(inlineImage.contentId||'htfo-campaign-image')+'>','Content-Disposition: inline','',imageLines.join('\r\n'),'--'+related+'--'];
+  }
   const mime=[...headers,...content,''].join('\r\n');
   let response;
   try {

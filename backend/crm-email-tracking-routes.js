@@ -59,6 +59,7 @@ async function initializeEmailTrackingSchema(){
   await q(`ALTER TABLE crm_email_campaigns ADD COLUMN IF NOT EXISTS provider TEXT;
     ALTER TABLE crm_email_campaigns ADD COLUMN IF NOT EXISTS sending_mode TEXT;
     ALTER TABLE crm_email_campaigns ADD COLUMN IF NOT EXISTS engagement_mode TEXT;
+    ALTER TABLE crm_email_campaigns ADD COLUMN IF NOT EXISTS image_data_url TEXT;
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS open_token TEXT;
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS delivery_evidence TEXT;
     ALTER TABLE crm_email_messages ADD COLUMN IF NOT EXISTS delivery_source TEXT;

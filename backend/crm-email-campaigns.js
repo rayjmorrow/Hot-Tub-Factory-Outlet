@@ -5,6 +5,9 @@ import { sendCrmEmailWithGmail } from './crm-gmail-contract-send.js';
 
 export const normalizeEmail = value => String(value || '').trim().toLowerCase();
 
+function parseCampaignImage(value){const m=String(value||'').match(/^data:(image\/(?:png|jpeg|gif));base64,([A-Za-z0-9+/]+={0,2})$/);if(!m)throw Error('Campaign image is invalid');return{mimeType:m[1],dataBase64:m[2],contentId:'htfo-campaign-image'};}
+function escapeHtml(value){return String(value||'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
+
 export function campaignMode() {
   const mode = process.env.CRM_GMAIL_BULK_MODE;
   return ['test', 'enabled'].includes(mode) ? mode : 'paused';
@@ -16,10 +19,10 @@ export function testAudienceAllowed(addresses) {
     addresses.every(address => allowed.has(normalizeEmail(address)));
 }
 
-export async function enqueueEmailCampaign({ id, actor, sender, subject, messages, mode, engagement }) {
+export async function enqueueEmailCampaign({ id, actor, sender, subject, messages, mode, engagement, imageDataUrl }) {
   return transaction(async query => {
-    const inserted = await query(`INSERT INTO crm_email_campaigns(id,subject,created_by,provider,sending_mode,engagement_mode)
-      VALUES($1,$2,$3,'gmail',$4,$5) ON CONFLICT(id) DO NOTHING RETURNING id`, [id, subject, actor, engagement?mode+'-tracked':mode, engagement||null]);
+    const inserted = await query(`INSERT INTO crm_email_campaigns(id,subject,created_by,provider,sending_mode,engagement_mode,image_data_url)
+      VALUES($1,$2,$3,'gmail',$4,$5,$6) ON CONFLICT(id) DO NOTHING RETURNING id`, [id, subject, actor, engagement?mode+'-tracked':mode, engagement||null, imageDataUrl||null]);
     if (!inserted.rowCount) return;
     const seen = new Set();
     for (const message of messages) {
@@ -45,7 +48,7 @@ export async function runEmailCampaigns() {
       WHERE campaign_id IS NOT NULL AND status='sending' AND last_event_at < NOW()-interval '5 minutes'`);
     for (let i = 0; i < 10 && campaignMode() === mode; i++) {
       const { rows: [message] } = await q(`WITH next_message AS (
-        SELECT m.id,c.engagement_mode,concat_ws(' ',l.first_name,l.last_name) AS name
+        SELECT m.id,c.engagement_mode,c.image_data_url AS campaign_image_data_url,concat_ws(' ',l.first_name,l.last_name) AS name
         FROM crm_email_messages m JOIN crm_email_campaigns c ON c.id=m.campaign_id
         LEFT JOIN crm_website_leads l ON l.submission_id=m.submission_id
         WHERE c.provider='gmail' AND c.sending_mode IN ($1,$1||'-tracked') AND m.status='pending'
@@ -79,7 +82,10 @@ async function sendCampaignMessage(message, mode) {
   try {
     const { text, html } = await prepareTrackedCampaignMessage(message);
     if (engagement && !html) throw Error('Tracked campaign message could not be prepared');
-    result = await sendCrmEmailWithGmail({ from: from_email, to: to_email, recipient: name, subject, message: text, html });
+    let emailHtml=html;
+    const inlineImage=message.campaign_image_data_url?parseCampaignImage(message.campaign_image_data_url):null;
+    if(inlineImage){const imageTag='<div style="margin:18px 0"><img src="cid:htfo-campaign-image" alt="HTFO email image" style="display:block;max-width:100%;height:auto"></div>';emailHtml=emailHtml?emailHtml.replace('</body>',imageTag+'</body>')+(!emailHtml.includes('</body>')?imageTag:''):'<html><body style="font-family:Arial,sans-serif;white-space:pre-wrap">'+escapeHtml(text)+imageTag+'</body></html>';}
+    result = await sendCrmEmailWithGmail({ from: from_email, to: to_email, recipient: name, subject, message: text, html:emailHtml, inlineImage });
   } catch (error) {
     const status = error.gmailOutcomeUnknown ? 'unknown' : 'failed';
     await q(`UPDATE crm_email_messages SET status=$2,last_event_at=NOW(),
