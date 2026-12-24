@@ -85,7 +85,7 @@ app.use(cors((req,cb)=>{
   const ownOrigin=origin&&(()=>{try{return new URL(origin).host===req.get('host')}catch{return false}})();
   cb(null,{origin:!origin||ownOrigin||allowed.includes(origin)});
 }));
-app.use(express.json({limit:'2mb',verify:(req,res,buf)=>{req.rawBody=buf}}));
+app.use(express.json({limit:'5mb',verify:(req,res,buf)=>{req.rawBody=buf}}));
 app.use(express.urlencoded({extended:false,limit:'256kb'}));
 
 const loginAttempts=new Map();
