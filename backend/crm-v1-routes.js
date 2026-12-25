@@ -747,16 +747,19 @@ router.post('/crm/v1/sales-drafts/:id/execute',...guard,salesIdentity,async(req,
       VALUES($1,$2,$3,$4,$5,'one_time')`,[opsOrder.id,item.description,quantity,price,price*quantity]);
    }
   }
+  let opsEquipmentId;
   const equipment=(await run(`SELECT id FROM service_equipment WHERE customer_id=$1 AND
     (($2::text IS NOT NULL AND serial_number=$2) OR ($2::text IS NULL AND lower(coalesce(brand,''))=lower($3) AND lower(coalesce(model,''))=lower($4)))
     ORDER BY id DESC LIMIT 1 FOR UPDATE`,[linked.id,d.spa.serial||null,d.spa.brand,d.spa.model])).rows[0];
   if(equipment){
+   opsEquipmentId=equipment.id;
    await run('UPDATE service_equipment SET equipment_type=$2,brand=$3,model=$4,serial_number=coalesce($5,serial_number),notes=$6,updated_at=NOW() WHERE id=$1',
     [equipment.id,'Hot Tub',d.spa.brand,d.spa.model,d.spa.serial||null,[d.spa.shell&&('Shell: '+d.spa.shell),d.spa.cabinet&&('Cabinet: '+d.spa.cabinet),d.spa.manufacturer_add_ons&&('Options: '+d.spa.manufacturer_add_ons)].filter(Boolean).join(' · ')]);
   }else{
-   await run('INSERT INTO service_equipment(customer_id,equipment_type,brand,model,serial_number,notes) VALUES($1,$2,$3,$4,$5,$6)',
-    [linked.id,'Hot Tub',d.spa.brand,d.spa.model,d.spa.serial||null,[d.spa.shell&&('Shell: '+d.spa.shell),d.spa.cabinet&&('Cabinet: '+d.spa.cabinet),d.spa.manufacturer_add_ons&&('Options: '+d.spa.manufacturer_add_ons)].filter(Boolean).join(' · ')]);
+   opsEquipmentId=(await run('INSERT INTO service_equipment(customer_id,equipment_type,brand,model,serial_number,notes) VALUES($1,$2,$3,$4,$5,$6) RETURNING id',
+    [linked.id,'Hot Tub',d.spa.brand,d.spa.model,d.spa.serial||null,[d.spa.shell&&('Shell: '+d.spa.shell),d.spa.cabinet&&('Cabinet: '+d.spa.cabinet),d.spa.manufacturer_add_ons&&('Options: '+d.spa.manufacturer_add_ons)].filter(Boolean).join(' · ')])).rows[0].id;
   }
+  await run('UPDATE service_customer_orders SET equipment_id=$2 WHERE external_order_id=$1',['crm-sale-'+draft.id,opsEquipmentId]);
 
   });
   res.status(201).json({ok:true,draft_id:draft.id,invoice_number:invoiceNumber,sha256:hash,stored:true,operations_customer_id:operationsCustomerId,document:d,delivery:'pending'});
