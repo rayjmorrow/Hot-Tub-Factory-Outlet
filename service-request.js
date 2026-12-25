@@ -27,7 +27,7 @@
    try{result=raw?JSON.parse(raw):null}catch{}
    const rejected=result&&typeof result==='object'&&(result.success===false||result.success==='false');
    if(!response.ok||rejected)throw Error('The service request was not accepted.');
-   completed=true;button.textContent='Service request sent';
+   completed=true;globalThis.HTFOTrack?.event('service_request_submitted',{once:true});button.textContent='Service request sent';
    form.querySelector('.service-grid').hidden=true;form.querySelector('.service-grid').style.display='none';
    notice('✓ Your service request was sent successfully. Our service team will contact you to discuss the problem and arrange an appointment. Your appointment is not yet scheduled.');
   }catch(error){

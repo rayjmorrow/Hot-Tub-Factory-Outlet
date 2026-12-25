@@ -8,6 +8,7 @@
   var LEAD_ENDPOINT='https://hot-tub-factory-outlet.onrender.com/lead';
 
   function loadGoogle(){
+    if(window.HTFOTrack)return;
     window.dataLayer=window.dataLayer||[];
     window.gtag=window.gtag||function(){window.dataLayer.push(arguments);};
     window.gtag('js',new Date());
@@ -71,11 +72,12 @@
   window.fetch=function(input,init){
     var url=typeof input==='string'?input:(input&&input.url)||'';
     var method=((init&&init.method)||'GET').toUpperCase();
+    var quick=false;try{quick=JSON.parse(init?.body||'{}').tags?.includes('quick-lead')===true}catch(e){}
     return originalFetch.apply(this,arguments).then(function(response){
-      if(url.indexOf(LEAD_ENDPOINT)===0&&method==='POST'&&response.ok){
+      if(!quick&&url.indexOf(LEAD_ENDPOINT)===0&&method==='POST'&&response.ok){
         try{
-          response.clone().json().then(function(body){if(!body||body.ok!==false)fireLead();}).catch(function(){fireLead();});
-        }catch(e){fireLead();}
+          response.clone().json().then(function(body){if(body&&body.ok===true)fireLead();}).catch(function(){});
+        }catch(e){}
       }
       return response;
     });
