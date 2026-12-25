@@ -263,20 +263,24 @@ router.post('/work-orders',auth,async(req,res)=>{
     const assignedTo=await canonicalDispatchName(jobType==='delivery'?(clean(b.assigned_to)||'Delivery'):b.assigned_to);
     if(!assignedTo)return res.status(400).json({error:'Choose an assigned tech / team before scheduling.'});
     if(jobType==='delivery' && !customerOrderId){
-      const existing=(await q(`SELECT id FROM service_customer_orders
+      const existing=(await q(`SELECT id,order_number FROM service_customer_orders
         WHERE customer_id=$1 AND status NOT IN ('shipped','cancelled')
         ORDER BY created_at DESC LIMIT 1`,[customerId])).rows[0];
-      if(existing){
-        return res.status(400).json({error:'Select the correct existing sales order before scheduling this delivery.'});
-      }else{
-        const orderNo=`ORD-${new Date().getFullYear()}-${Date.now().toString().slice(-7)}`;
-        const order=(await q(`INSERT INTO service_customer_orders
-          (customer_id,order_number,status,order_type,source,notes,total_amount,subtotal,tax_amount,shipping_amount)
-          VALUES($1,$2,'scheduled','delivery','manual_schedule',$3,0,0,0,0) RETURNING id`,
-          [customerId,orderNo,clean(b.complaint)||'Delivery scheduled from customer profile'])).rows[0];
-        customerOrderId=String(order.id);
-        // Do not fabricate order line items: the delivery work order carries the
-        // actual equipment and notes; items come from an authenticated sales order.
+      return res.status(409).json({error:existing
+        ? 'Select the customer’s actual sales order before scheduling this delivery.'
+        : 'A delivery cannot be scheduled until its sales order is linked. Create or import the signed sale first.'});
+    }
+    if(jobType==='delivery' && customerOrderId){
+      const order=(await q(`SELECT id,order_number,total_amount,amount_paid,delivery_exception_authorized,
+        delivery_exception_reason,sales_finance_eligible(id,total_amount-amount_paid) AS finance_eligible
+        FROM service_customer_orders WHERE id=$1 AND customer_id=$2 AND status NOT IN ('shipped','cancelled')`,[customerOrderId,customerId])).rows[0];
+      if(!order)return res.status(409).json({error:'The linked sales order is unavailable. Refresh the customer record.'});
+      const balance=Math.max(0,Number(order.total_amount||0)-Number(order.amount_paid||0));
+      if(balance>0&&!order.finance_eligible&&!order.delivery_exception_authorized){
+        return res.status(409).json({error:'Delivery scheduling is locked until the balance is paid or a manager records a collect-at-delivery exception.'});
+      }
+      if(balance>0&&order.delivery_exception_authorized&&!String(order.delivery_exception_reason||'').trim()){
+        return res.status(409).json({error:'The delivery exception has no collection instructions. Ask a manager to update it.'});
       }
     }
     const requestedStatus=clean(b.status)||'scheduled';
