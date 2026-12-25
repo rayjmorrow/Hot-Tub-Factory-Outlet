@@ -727,6 +727,36 @@ router.post('/crm/v1/sales-drafts/:id/execute',...guard,salesIdentity,async(req,
   const linked=(await run("SELECT c.id FROM crm_signed_customer_links l JOIN service_customers c ON c.id=l.customer_id WHERE l.draft_id=$1 AND c.active AND c.archived_at IS NULL",[draft.id])).rows[0];
   if(!linked)throw Error(sync==='review'?'Operations customer has duplicate or archived matches. Contact management to resolve.':'Operations customer could not be linked. No signed agreement was saved; contact management.');
   operationsCustomerId=linked.id;
+  // Create the Operations sale-order handoff from the exact immutable signed document.
+  // external_order_id makes the handoff idempotent if execution is retried.
+  const externalOrderId='crm-sale-'+draft.id;
+  let opsOrder=(await run('SELECT id FROM service_customer_orders WHERE external_order_id=$1 FOR UPDATE',[externalOrderId])).rows[0];
+  if(!opsOrder){
+   const orderStatus=Number(d.totals.balance||0)<=0?'paid':'open';
+   opsOrder=(await run(`INSERT INTO service_customer_orders
+    (customer_id,external_order_id,order_number,status,order_type,subtotal,tax_amount,shipping_amount,total_amount,amount_paid,source,notes)
+    VALUES($1,$2,$3,$4,'spa_sale',$5,$6,0,$7,$8,'signed_crm_agreement',$9) RETURNING id`,
+    [linked.id,externalOrderId,'SALE-'+invoiceNumber,orderStatus,Number(d.totals.subtotal||0)/100,Number(d.totals.tax||0)/100,Number(d.totals.total||0)/100,Number(d.totals.paid||0)/100,'Signed CRM agreement #'+invoiceNumber])).rows[0];
+   const spaDescription=[d.spa.brand,d.spa.model,d.spa.shell&&('shell '+d.spa.shell),d.spa.cabinet&&('cabinet '+d.spa.cabinet),d.spa.manufacturer_add_ons&&('options '+d.spa.manufacturer_add_ons),d.spa.serial&&('serial '+d.spa.serial)].filter(Boolean).join(' · ');
+   const spaNet=Math.max(0,Number(d.msrp||0)-Number(d.discount||0))/100;
+   await run(`INSERT INTO service_customer_order_items(order_id,sku,description,quantity,unit_price,line_total,item_scope)
+    VALUES($1,$2,$3,1,$4,$4,'one_time')`,[opsOrder.id,d.spa.serial||null,spaDescription||'Spa sale',spaNet]);
+   for(const item of d.items||[]){
+    const price=Number(item.unit_price||0)/100,quantity=Number(item.quantity||1);
+    await run(`INSERT INTO service_customer_order_items(order_id,description,quantity,unit_price,line_total,item_scope)
+      VALUES($1,$2,$3,$4,$5,'one_time')`,[opsOrder.id,item.description,quantity,price,price*quantity]);
+   }
+  }
+  const equipment=(await run(`SELECT id FROM service_equipment WHERE customer_id=$1 AND
+    (($2::text IS NOT NULL AND serial_number=$2) OR ($2::text IS NULL AND lower(coalesce(brand,''))=lower($3) AND lower(coalesce(model,''))=lower($4)))
+    ORDER BY id DESC LIMIT 1 FOR UPDATE`,[linked.id,d.spa.serial||null,d.spa.brand,d.spa.model])).rows[0];
+  if(equipment){
+   await run('UPDATE service_equipment SET equipment_type=$2,brand=$3,model=$4,serial_number=coalesce($5,serial_number),notes=$6,updated_at=NOW() WHERE id=$1',
+    [equipment.id,'Hot Tub',d.spa.brand,d.spa.model,d.spa.serial||null,[d.spa.shell&&('Shell: '+d.spa.shell),d.spa.cabinet&&('Cabinet: '+d.spa.cabinet),d.spa.manufacturer_add_ons&&('Options: '+d.spa.manufacturer_add_ons)].filter(Boolean).join(' · ')]);
+  }else{
+   await run('INSERT INTO service_equipment(customer_id,equipment_type,brand,model,serial_number,notes) VALUES($1,$2,$3,$4,$5,$6)',
+    [linked.id,'Hot Tub',d.spa.brand,d.spa.model,d.spa.serial||null,[d.spa.shell&&('Shell: '+d.spa.shell),d.spa.cabinet&&('Cabinet: '+d.spa.cabinet),d.spa.manufacturer_add_ons&&('Options: '+d.spa.manufacturer_add_ons)].filter(Boolean).join(' · ')]);
+  }
 
   });
   res.status(201).json({ok:true,draft_id:draft.id,invoice_number:invoiceNumber,sha256:hash,stored:true,operations_customer_id:operationsCustomerId,document:d,delivery:'pending'});
