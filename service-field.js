@@ -108,6 +108,17 @@ function renderDeliveryWizard(x){
   const w=x.workOrder, brand=String(w.brand||''), model=String(w.model||''), addrText=addr(w), defaultLifter=!/innova|eco/i.test(brand)?'Spa Ease 100':'';
   const lifter=w.delivery_cover_lifter||defaultLifter;
   const orderItems=Array.isArray(x.deliveryOrderItems)?x.deliveryOrderItems:[];
+  const order=x.deliveryOrder||null;
+  const deliveryBalance=Number(order?.balance||0);
+  const balancePanel=!order
+    ? '<div class="panel error"><b>Sales order missing.</b><p>Call the office before unloading. The spa sale is not linked to this delivery.</p></div>'
+    : deliveryBalance<=0
+      ? '<div class="panel ok"><b>PAID IN FULL</b><p>Do not collect a spa-sale balance.</p></div>'
+      : order.finance_eligible
+        ? '<div class="panel"><b>FINANCING APPROVED</b><p>Balance covered by the approved financing. Do not collect this amount.</p></div>'
+        : order.delivery_exception_authorized
+          ? '<div class="panel"><b>COLLECT AT DELIVERY: '+money(deliveryBalance)+'</b><p>'+esc(order.delivery_exception_reason||'Manager-approved collection')+'</p><p>Record the cash/check with the office before closing out.</p></div>'
+          : '<div class="panel error"><b>UNPAID BALANCE: '+money(deliveryBalance)+'</b><p>Scheduling should be blocked. Contact the office before unloading or collecting money.</p></div>';
   const savedItemStatuses=Array.isArray(w.delivery_item_statuses)?w.delivery_item_statuses:[];
   const savedStatusByKey=new Map(savedItemStatuses.map(i=>[String(i.key),i]));
   const deliveryItems=[
@@ -126,6 +137,8 @@ function renderDeliveryWizard(x){
   const startStep=1;
   $('#jobDetail').innerHTML=`
   <div class="delivery-wizard">
+    ${balancePanel}
+    ${order?'<div class="panel"><b>Sales order '+esc(order.order_number||'')+'</b><div>Paid '+money(order.amount_paid)+' of '+money(order.total_amount)+'</div></div>':''}
     <div class="delivery-topline"><button type="button" class="ghost dark" id="loopBack">← BACK TO DELIVERY LOOP</button><span class="pill">${esc(w.status)}</span></div>
     <div class="wizard-progress"><b id="deliveryStepLabel">STEP ${startStep} OF 11</b><div class="wizard-track"><div id="deliveryStepBar"></div></div></div>
     <section class="delivery-step" data-dstep="1">
