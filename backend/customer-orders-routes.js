@@ -60,6 +60,7 @@ export async function initCustomerOrders(){
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE service_customer_orders ADD COLUMN IF NOT EXISTS equipment_id BIGINT REFERENCES service_equipment(id);
     CREATE INDEX IF NOT EXISTS idx_service_orders_customer ON service_customer_orders(customer_id,scheduled_ship_date DESC,created_at DESC);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_service_orders_external ON service_customer_orders(external_order_id) WHERE external_order_id IS NOT NULL;
 
@@ -188,21 +189,6 @@ router.patch('/orders/:id',auth,async(req,res)=>{
   const updated=await recalcOrder(r.id);
   await logChange({customerId:r.customer_id,orderId:r.id,action:'order_updated',description:`Order ${r.order_number||r.id} updated: ${status}${r.scheduled_ship_date?`, ship ${r.scheduled_ship_date}`:''}`,actor:req.user?.name||req.user?.username});
   res.json(updated);
-});
-
-router.patch('/orders/:id/delivery-exception',auth,async(req,res)=>{
-  const role=String(req.user?.role||'').toLowerCase();
-  if(!['admin','owner','manager','service_manager'].includes(role))return res.status(403).json({error:'Manager approval is required'});
-  const order=(await q('SELECT * FROM service_customer_orders WHERE id=$1',[req.params.id])).rows[0];
-  if(!order)return res.status(404).json({error:'Order not found'});
-  if(['shipped','cancelled'].includes(String(order.status||'').toLowerCase()))return res.status(409).json({error:'This order is already closed'});
-  const authorize=req.body?.authorize===true;
-  const reason=clean(req.body?.reason);
-  if(authorize&&(!reason||reason.length<8||reason.length>500))return res.status(400).json({error:'Describe the approved collection plan (at least 8 characters).'});
-  if(authorize&&Number(order.total_amount||0)<=Number(order.amount_paid||0))return res.status(409).json({error:'This order has no remaining balance to collect.'});
-  const updated=(await q('UPDATE service_customer_orders SET delivery_exception_authorized=$2,delivery_exception_reason=$3,updated_at=NOW() WHERE id=$1 RETURNING *',[order.id,authorize,authorize?reason:null])).rows[0];
-  await logChange({customerId:order.customer_id,orderId:order.id,action:authorize?'delivery_exception_authorized':'delivery_exception_revoked',description:authorize?'Manager approved collect-at-delivery: '+reason:'Manager revoked collect-at-delivery approval',actor:req.user?.name||req.user?.username});
-  res.json({ok:true,order:updated});
 });
 
 router.post('/orders/:id/add-item',auth,async(req,res)=>{
