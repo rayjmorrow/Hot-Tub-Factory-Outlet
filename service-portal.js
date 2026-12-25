@@ -1,6 +1,6 @@
 const API=(localStorage.getItem('htfoServiceApi')||'').replace(/\/$/,'')+'/api/service';
 let token=sessionStorage.getItem('htfoServiceToken')||'';
-let activeCustomerId=null, workEquipmentRows=[], workCustomerRows=[], workCustomerSearchTimer=null, workSelectedCustomerId='', currentServiceUser=null, serviceUnreadTotal=null;
+let activeCustomerId=null, workEquipmentRows=[], workCustomerRows=[], workCustomerOrderRows=[], workCustomerSearchTimer=null, workSelectedCustomerId='', currentServiceUser=null, serviceUnreadTotal=null;
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 async function api(path,opts={}){const r=await fetch(API+path,{...opts,headers:{'Content-Type':'application/json',...(opts.headers||{}),...(token?{Authorization:`Bearer ${token}`}:{})}});const j=await r.json().catch(()=>({}));if(!r.ok){if(r.status===401) logout();throw new Error(j.error||`Request failed (${r.status})`)}return j}
 function money(n){return Number(n||0).toLocaleString('en-US',{style:'currency',currency:'USD'})}
@@ -337,14 +337,36 @@ async function populateWorkCustomerOrders(customerId){
   const spaHost=$('#workSpaBalances');
   if(spaHost){if(customerId)spaBalancePanel(spaHost,'customer='+customerId);else spaHost.replaceChildren()}
   const select=$('#workCustomerOrder');if(!select)return;
-  select.innerHTML='<option value="">No existing order selected</option>';
-  if(!customerId)return;
+  select.innerHTML='<option value="">Choose the sale to deliver…</option>';workCustomerOrderRows=[];
+  if(!customerId){renderDeliveryOrderGate();return}
   try{
     const data=await api('/customers/'+customerId+'/orders');
-    const orders=(data.orders||[]).filter(o=>!['shipped','cancelled'].includes(String(o.status||'').toLowerCase()));
-    select.innerHTML='<option value="">No existing order selected</option>'+orders.map(o=>'<option value="'+esc(o.id)+'">'+esc(o.order_number||'Order #'+o.id)+' · '+esc(o.source||'sales')+' · '+money(o.total_amount)+'</option>').join('');
-    if(orders.length===1)select.value=String(orders[0].id);
-  }catch(e){console.warn('Unable to load existing sale orders',e);}
+    workCustomerOrderRows=(data.orders||[]).filter(o=>!['shipped','cancelled'].includes(String(o.status||'').toLowerCase()));
+    select.innerHTML='<option value="">Choose the sale to deliver…</option>'+workCustomerOrderRows.map(o=>{const due=Math.max(0,Number(o.total_amount||0)-Number(o.amount_paid||0));return '<option value="'+esc(o.id)+'">'+esc(o.order_number||'Order #'+o.id)+' · '+money(o.total_amount)+' · '+(due?'Balance '+money(due):'paid in full')+'</option>'}).join('');
+    if(workCustomerOrderRows.length===1)select.value=String(workCustomerOrderRows[0].id);
+    select.onchange=renderDeliveryOrderGate;renderDeliveryOrderGate();
+  }catch(e){console.warn('Unable to load existing sale orders',e);renderDeliveryOrderGate();}
+}
+function renderDeliveryOrderGate(){
+  const select=$('#workCustomerOrder'),type=$('#workForm [name="job_type"]');if(!select||!type)return;
+  let panel=$('#workDeliveryOrderGate');
+  if(!panel){panel=document.createElement('div');panel.id='workDeliveryOrderGate';panel.className='equipment-summary';select.insertAdjacentElement('afterend',panel)}
+  if(type.value!=='delivery'){panel.hidden=true;return}
+  panel.hidden=false;
+  const order=workCustomerOrderRows.find(o=>String(o.id)===String(select.value));
+  if(!order){panel.innerHTML='<b>Delivery needs a linked sales order.</b><div class="muted">Choose the signed sale above. Scheduling stays locked until the order is paid or a manager approves collection at delivery.</div>';return}
+  const balance=Math.max(0,Number(order.total_amount||0)-Number(order.amount_paid||0));
+  const approved=Boolean(order.delivery_exception_authorized),manager=['admin','owner','manager','service_manager'].includes(String(currentServiceUser?.role||'').toLowerCase());
+  const status=balance<=0?'<b class="payment-ready">✓ Paid in full</b>':approved?'<b class="payment-needed">Collect '+money(balance)+' at delivery</b><div>'+esc(order.delivery_exception_reason||'Manager-approved collection')+'</div>':'<b class="payment-needed">Balance '+money(balance)+' — delivery blocked</b>';
+  panel.innerHTML=status+(balance>0&&manager?'<div class="row wrap" style="margin-top:.5rem"><button type="button" class="secondary" id="deliveryExceptionToggle">'+(approved?'Revoke collection approval':'Approve cash/check at delivery')+'</button></div>':'');
+  const button=$('#deliveryExceptionToggle');
+  if(button)button.onclick=async()=>{
+    const authorize=!approved,reason=authorize?(prompt('What should the crew collect? Example: cash payment of '+money(balance)+' on arrival.','Cash — '+money(balance)+' due on arrival')||''):'';
+    if(authorize&&!reason)return;
+    if(authorize&&!confirm('Approve this unpaid delivery with a '+reason+'? The crew will see the balance and instructions.'))return;
+    try{const result=await api('/orders/'+order.id+'/delivery-exception',{method:'PATCH',body:JSON.stringify({authorize,reason})});const index=workCustomerOrderRows.findIndex(o=>String(o.id)===String(order.id));if(index>=0)workCustomerOrderRows[index]=result.order;renderDeliveryOrderGate()}
+    catch(e){alert(e.message)}
+  };
 }
 async function populateWorkEquipment(customerId,selected=''){workEquipmentRows=[];$('#workEquipment').innerHTML='<option value="">No product selected / general service</option>';$('#selectedEquipmentSummary').textContent='';if(!customerId)return;const x=await api('/customers/'+customerId);workEquipmentRows=x.equipment;$('#workEquipment').innerHTML+=$xEquipmentOptions(workEquipmentRows);if(selected)$('#workEquipment').value=String(selected);renderSelectedEquipment()}
 function $xEquipmentOptions(rows){return rows.map(e=>`<option value="${e.id}">${esc([e.equipment_type,e.brand,e.model].filter(Boolean).join(' '))}${e.serial_number?` · S/N ${esc(e.serial_number)}`:''}</option>`).join('')}
@@ -390,7 +412,7 @@ async function loadWorkDispatchResources(){
   }catch(e){console.warn('Unable to load dispatch resources',e)}
 }
 async function openWorkDialog(customerId='',equipmentId='',jobType='service'){if(String(currentServiceUser?.role||'').toLowerCase()==='sales'){alert('Sales users can view service and delivery information but cannot schedule jobs.');return;}$('#workForm').reset();const type=$('#workForm [name="job_type"]');type.value=jobType==='delivery'?'delivery':'service';$('#workSaveStatus').textContent='';if($('#workPaymentGate'))$('#workPaymentGate').hidden=type.value==='delivery';if($('#workPaymentLinkBox'))$('#workPaymentLinkBox').innerHTML='';workSelectedCustomerId=customerId?String(customerId):'';$('#workDialog').dataset.customerId=workSelectedCustomerId;$('#workCustomer').value=workSelectedCustomerId;$('#workSpaBalances')?.replaceChildren();$('#workSelectedCustomer').innerHTML='';$('#workCustomerMatches').innerHTML='';$('#workCustomerSearch').value='';await searchWorkCustomers('',customerId);if(customerId)await populateWorkEquipment(customerId,equipmentId);if(customerId)await populateWorkCustomerOrders(customerId);const delivery=type.value==='delivery';$('#workDialogTitle').textContent=delivery?'Schedule Delivery':'New Service Call';$('#workDescriptionLabel').textContent=delivery?'Delivery notes / items':'Customer complaint';$('#workDescription').placeholder=delivery?'Spa/model, accessories, access notes, special delivery instructions…':'Describe the service issue…';const assigned=$('#workForm [name="assigned_to"]');await loadWorkDispatchResources();if(delivery)assigned.value='Delivery';$('#saveWork').textContent=delivery?'Schedule Delivery':'Create Service Work Order';$('#workDialog').showModal()}
-$('#newWorkOrderBtn').onclick=()=>openWorkDialog('','','service');const newDeliveryBtn=$('#newDeliveryBtn');if(newDeliveryBtn)newDeliveryBtn.onclick=()=>openWorkDialog('','','delivery');const orderLinkLabel=$('#workOrderLinkLabel');if(orderLinkLabel)orderLinkLabel.hidden=false;const jobTypeSelect=$('#workForm [name="job_type"]');if(jobTypeSelect)jobTypeSelect.onchange=()=>{const delivery=jobTypeSelect.value==='delivery';$('#workDialogTitle').textContent=delivery?'Schedule Delivery':'New Service Call';$('#workDescriptionLabel').textContent=delivery?'Delivery notes / items':'Customer complaint';$('#saveWork').textContent=delivery?'Schedule Delivery':'Create Service Work Order';$('#workPaymentGate').hidden=delivery||!workSelectedCustomerId;if(delivery)$('#workForm [name="assigned_to"]').value='Delivery';else{if($('#workForm [name="assigned_to"]').value==='Delivery')$('#workForm [name="assigned_to"]').value='';if(workSelectedCustomerId)loadWorkPaymentGate(workSelectedCustomerId)}};
+$('#newWorkOrderBtn').onclick=()=>openWorkDialog('','','service');const newDeliveryBtn=$('#newDeliveryBtn');if(newDeliveryBtn)newDeliveryBtn.onclick=()=>openWorkDialog('','','delivery');const orderLinkLabel=$('#workOrderLinkLabel');if(orderLinkLabel)orderLinkLabel.hidden=false;const jobTypeSelect=$('#workForm [name="job_type"]');if(jobTypeSelect)jobTypeSelect.onchange=()=>{const delivery=jobTypeSelect.value==='delivery';$('#workDialogTitle').textContent=delivery?'Schedule Delivery':'New Service Call';$('#workDescriptionLabel').textContent=delivery?'Delivery notes / items':'Customer complaint';$('#saveWork').textContent=delivery?'Schedule Delivery':'Create Service Work Order';$('#workPaymentGate').hidden=delivery||!workSelectedCustomerId;if(delivery)$('#workForm [name="assigned_to"]').value='Delivery';else{if($('#workForm [name="assigned_to"]').value==='Delivery')$('#workForm [name="assigned_to"]').value='';if(workSelectedCustomerId)loadWorkPaymentGate(workSelectedCustomerId)}renderDeliveryOrderGate()};
 
 const workSendCardAuth=$('#workSendCardAuth');
 if(workSendCardAuth)workSendCardAuth.onclick=async()=>{
