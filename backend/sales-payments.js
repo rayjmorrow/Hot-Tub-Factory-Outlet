@@ -227,6 +227,15 @@ export function salesPayments({
           a.draft_id,
         ],
       );
+      // Keep the Operations delivery order's live balance in lockstep with the signed agreement ledger.
+      const opsOrder=(await run('SELECT id,status FROM service_customer_orders WHERE external_order_id=$1 FOR UPDATE',['crm-sale-'+a.draft_id])).rows[0];
+      if(opsOrder){
+        const total=Number(next.totals.total||0)/100,paid=Number(next.totals.paid||0)/100;
+        await run(`UPDATE service_customer_orders SET total_amount=$2,amount_paid=$3,
+          status=CASE WHEN $3>=$2 AND status NOT IN ('shipped','delivered') THEN 'paid'
+                      WHEN $3<$2 AND status='paid' THEN 'open' ELSE status END,
+          updated_at=NOW() WHERE id=$1`,[opsOrder.id,total,paid]);
+      }
     }
     await run(
       "UPDATE crm_store_payment_links SET status='replaced' WHERE " + key(a) + "=$1 AND status='pending'",
