@@ -83,7 +83,10 @@ router.get('/field/work-orders/:id',auth,async(req,res)=>{
   let deliveryOrderItems=[];
   let deliveryOrder=null;
   if(String(w.rows[0].job_type||'')==='delivery' && w.rows[0].customer_order_id){
-    deliveryOrder=(await q('SELECT id,order_number,total_amount,amount_paid,delivery_exception_authorized,delivery_exception_reason FROM service_customer_orders WHERE id=$1',[w.rows[0].customer_order_id])).rows[0]||null;
+    deliveryOrder=(await q(`SELECT id,order_number,status,total_amount,amount_paid,
+        greatest(0,total_amount-amount_paid) AS balance,delivery_exception_authorized,delivery_exception_reason,
+        sales_finance_eligible(id,total_amount-amount_paid) AS finance_eligible
+        FROM service_customer_orders WHERE id=$1`,[w.rows[0].customer_order_id])).rows[0]||null;
     deliveryOrderItems=(await q('SELECT id,description,quantity,sku FROM service_customer_order_items WHERE order_id=$1 ORDER BY id',[w.rows[0].customer_order_id])).rows;
   }
   let customerMessages=[];
