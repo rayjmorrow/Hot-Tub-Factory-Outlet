@@ -344,7 +344,10 @@ async function populateWorkCustomerOrders(customerId){
     workCustomerOrderRows=(data.orders||[]).filter(o=>!['shipped','cancelled'].includes(String(o.status||'').toLowerCase()));
     select.innerHTML='<option value="">Choose the sale to deliver…</option>'+workCustomerOrderRows.map(o=>{const due=Math.max(0,Number(o.total_amount||0)-Number(o.amount_paid||0));return '<option value="'+esc(o.id)+'">'+esc(o.order_number||'Order #'+o.id)+' · '+money(o.total_amount)+' · '+(due?'Balance '+money(due):'paid in full')+'</option>'}).join('');
     if(workCustomerOrderRows.length===1)select.value=String(workCustomerOrderRows[0].id);
-    select.onchange=renderDeliveryOrderGate;renderDeliveryOrderGate();
+    select.onchange=()=>{renderDeliveryOrderGate();const order=workCustomerOrderRows.find(o=>String(o.id)===String(select.value));if($('#workForm [name="job_type"]')?.value==='delivery'&&order)populateWorkEquipment(customerId,order.equipment_id||'')};
+    const selectedOrder=workCustomerOrderRows.find(o=>String(o.id)===String(select.value));
+    if($('#workForm [name="job_type"]')?.value==='delivery'&&selectedOrder)await populateWorkEquipment(customerId,selectedOrder.equipment_id||'');
+    renderDeliveryOrderGate();
   }catch(e){console.warn('Unable to load existing sale orders',e);renderDeliveryOrderGate();}
 }
 function renderDeliveryOrderGate(){
