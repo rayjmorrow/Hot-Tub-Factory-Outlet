@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict'),{calculate}=require('../energy-guide.js'),fs=require('node:fs'),path=require('node:path');
+let a=calculate({price:8000,kwh:440,rate:.17,years:15,finance:0}),b=calculate({price:12000,kwh:180,rate:.17,years:15,finance:0});
+assert(Math.abs(a.monthly-74.8)<1e-9);assert(Math.abs(a.total-21464)<1e-9);assert(Math.abs(b.total-17508)<1e-9);assert(Math.abs(a.total-b.total-3956)<1e-9);
+assert.equal(calculate({price:0,kwh:200,rate:.20,years:1}).annual,480);
+assert.equal(calculate({price:1000,kwh:0,rate:.20,years:5,finance:250}).total,1250);
+assert.equal(calculate({price:NaN,kwh:200,rate:.17,years:1}),null);
+assert.equal(calculate({price:1000,kwh:200,rate:-1,years:1}),null);
+assert.equal(calculate({price:1000,kwh:200,rate:.17,years:0}),null);
+const page=fs.readFileSync(path.join(__dirname,'..','hot-tub-operating-cost-pittsburgh.html'),'utf8');
+for(const id of ['ownership-compare','a-price','a-kwh','a-finance','b-price','b-kwh','b-finance','comparison-rate','ownership-years','energy-estimate','ownership-summary','a-bar','b-bar'])assert(page.includes('id="'+id+'"'),id);
+assert(page.includes('not advertised prices'));assert(page.includes('not actual product construction'));assert(page.includes('lead-capture.js'));
+console.log('PASS illustrative comparison, financing cost inclusion, input guards, quick energy calculation, page controls and disclosures');
